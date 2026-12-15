@@ -68,7 +68,7 @@ export default function DetectionPage() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Peak count" value={(num("max_count") ?? proof.maxCount)?.toLocaleString() ?? "—"} tone="accent" sub="people in a frame" />
         <Kpi label="Avg count" value={num("avg_count") != null ? num("avg_count")!?.toFixed(0) : "—"} />
-        <Kpi label="Unique tracks" value={(num("unique_tracks") ?? proof.uniqueTracks)?.toLocaleString() ?? "—"} sub="track IDs" />
+        <Kpi label="Unique people" value={(num("unique_tracks") ?? proof.uniqueTracks)?.toLocaleString() ?? "—"} sub="= highest ID" />
         <Kpi label="Frames" value={num("frames_processed")?.toLocaleString() ?? "—"} sub="processed" />
         <Kpi label="Duration" value={num("duration_sec") != null ? `${num("duration_sec")!?.toFixed(1)}s` : "—"} />
         <Kpi label="Engine" value={<span className="text-lg" title={det?.engine}>{det?.engine || "—"}</span>} sub={det?.backend} />

@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     yolo_tile_overlap: float = 0.25
     # Drop fixed person-shaped objects (poles/signs) that are 'detected' in the same spot all clip long
     static_filter_enabled: bool = True
+    # Person IDs: appearance re-identification + how densely the clip is analysed for tracking
+    reid_enabled: bool = True
+    reid_model_name: str = "yolo26n-reid.onnx"  # in backend/models; downloaded once if missing
+    track_min_fps: float = 6.0          # look at people at least this often, even if fewer frames are reported
+    track_max_frames: int = 360         # ... but never analyse more frames than this per clip
     # Dense-crowd counting (density map) -- used when person detection cannot resolve individuals
     count_mode: str = "auto"            # auto | detect | density
     density_weights: str = "QNRF"       # QNRF (very dense) | SHA (dense) | SHB (sparse)

@@ -8,7 +8,7 @@ Both engines are cached in-process via lru_cache.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
@@ -24,6 +24,7 @@ class Detection:
     bbox: list[float]  # x1,y1,x2,y2
     confidence: float
     class_name: str = "person"
+    embedding: np.ndarray | None = field(default=None, repr=False, compare=False)  # ReID appearance vector
 
 
 @dataclass

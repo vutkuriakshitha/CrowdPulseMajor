@@ -20,7 +20,9 @@ from app.ai.perception.detector import PersonDetector, get_person_detector
 from app.ai.perception.static_filter import suppress_static_detections
 from app.ai.perception.density_counter import ClipDetail, get_density_counter, heatmap_overlay, resize_density
 from app.core.config import settings
-from app.ai.perception.tracker import CentroidTracker, Track
+from app.ai.perception.identity_tracker import CameraMotion, assign_identities
+from app.ai.perception.reid import get_person_reid
+from app.ai.perception.tracker import Track
 from app.ai.perception.zone_assigner import ZoneAssigner, ZoneDef, zones_from_venue_dict
 
 logger = logging.getLogger(__name__)
@@ -75,15 +77,30 @@ def _draw_detections(
         x2, y2 = min(w - 1, x2), min(h - 1, y2)
         color = (0, 180, 80)
         cv2.rectangle(out, (x1, y1), (x2, y2), color, 2)
+    # labels last, so a neighbour's box never covers somebody's ID, and moved up where two would overlap
+    placed: list[tuple[int, int, int, int]] = []
+    for t in sorted(active, key=lambda t: -t.bbox[1]):
+        x1, y1, x2, y2 = [int(v) for v in t.bbox]
+        x1, y1 = max(0, x1), max(0, y1)
         label = f"#{t.track_id}"
         conf = f"{t.confidence:.2f}"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-        ty = max(0, y1 - 8)
+        ty = max(36 + th + 8, y1 - 8)  # stay below the banner
+        x1 = min(x1, w - tw - 8)
+        for _ in range(4):
+            hit = [p for p in placed if x1 < p[2] and x1 + tw + 8 > p[0] and ty - th - 6 < p[3] and ty + 2 > p[1]]
+            if not hit:
+                break
+            up = min(p[1] for p in hit) - 4
+            if up - th - 6 < 36:
+                break
+            ty = up
+        placed.append((x1, ty - th - 6, x1 + tw + 8, ty + 2))
         cv2.rectangle(out, (x1, ty - th - 6), (x1 + tw + 8, ty + 2), color, -1)
         cv2.putText(out, label, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-        cv2.putText(out, conf, (x1, min(h - 4, y2 + 16)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+        cv2.putText(out, conf, (max(0, int(t.bbox[0])), min(h - 4, y2 + 16)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
 
-    banner = f"CrowdPulse  |  People in frame: {frame_count}  |  Unique IDs: {unique_so_far}"
+    banner = f"CrowdPulse  |  People in frame: {frame_count}  |  Unique people: {unique_so_far}"
     cv2.rectangle(out, (0, 0), (w, 36), (20, 40, 70), -1)
     cv2.putText(out, banner, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
     return out
@@ -304,6 +321,27 @@ def _draw_density(frame: np.ndarray, den: np.ndarray, total: float, zone_counts:
     return out
 
 
+QUICK_SIDE = 960  # size of the quick crowd count; about 20x less work than the full one
+
+
+def _detector_sees_everyone(frames: list[np.ndarray], counter) -> bool:
+    """Quick check that individual people can be told apart, so the slow full crowd count is not needed.
+
+    True when, in every probe frame, the person detector finds most of the people that a small-size crowd count
+    finds. When they disagree (dense, distant or top-down crowds) the full count decides, as before."""
+    seen = []
+    for f in frames:
+        people = len(get_person_detector().detect(f))
+        if people < 3:
+            return False
+        quick, _ = counter._estimate_at(f, QUICK_SIDE)
+        seen.append((people, int(round(quick))))
+        if quick >= settings.density_switch_count or people < 0.6 * quick:
+            return False
+    logger.info("pipeline.mode quick check (detected, crowd estimate)=%s -> detect", seen)
+    return bool(seen)
+
+
 def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int, height: int, clip=None):
     """Return (use_density, counter). 'auto' probes a few frames and switches when the crowd is dense."""
     mode = (mode or "auto").lower()
@@ -317,7 +355,6 @@ def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int,
     if mode == "density":
         return True, counter
     # auto: probe at 25%, 50%, 75% of the clip
-    estimates: list[float] = []
     frames: list[np.ndarray] = []
     for frac in (0.25, 0.5, 0.75):
         if total > 0:
@@ -325,13 +362,16 @@ def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int,
         ok, f = cap.read()
         if not ok or f is None:
             continue
-        small = _maybe_downscale(f)
-        n, _ = counter.estimate(small, clip)
-        estimates.append(n)
-        frames.append(small)
+        frames.append(_maybe_downscale(f))
         if total <= 0:
             break
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+    try:
+        if _detector_sees_everyone(frames, counter):
+            return False, None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("pipeline.mode quick check failed (%s); using the full one", exc)
+    estimates = [counter.estimate(f, clip)[0] for f in frames]
     if not estimates:
         return False, None
     est = float(np.median(estimates))
@@ -355,10 +395,13 @@ def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int,
 
 
 class _PrefetchCap:
-    """Drop-in `read()` that decodes frames in a background thread, so decoding overlaps with detection."""
+    """Drop-in `read()` that decodes frames in a background thread, so decoding overlaps with detection.
 
-    def __init__(self, cap: cv2.VideoCapture, depth: int = 4) -> None:
+    `want(i)` says whether frame i will be used; the others come back as None, which saves converting them."""
+
+    def __init__(self, cap: cv2.VideoCapture, depth: int = 4, want=None) -> None:
         self._cap = cap
+        self._want = want
         self._q: queue.Queue = queue.Queue(maxsize=depth)
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._run, daemon=True)
@@ -377,8 +420,13 @@ class _PrefetchCap:
 
     def _run(self) -> None:
         try:
+            i = -1
             while not self._stop.is_set():
-                ok, frame = self._cap.read()
+                i += 1
+                if self._want is None or self._want(i):
+                    ok, frame = self._cap.read()
+                else:
+                    ok, frame = self._cap.grab(), None
                 if not self._put((ok, frame)) or not ok:
                     return
         except Exception:  # noqa: BLE001 - end the stream on any decode error
@@ -427,29 +475,62 @@ class _AsyncSink:
         self._t.join()
 
 
-def _precompute_detections(path: Path, det: PersonDetector, stride: int, max_frames: int) -> list[list]:
-    """Detect on exactly the frames the main loop will sample (needed for whole-clip filtering)."""
+def _tracking_offsets(stride: int, fps: float, report_frames: int) -> list[int]:
+    """Frame offsets inside one stride that are analysed for tracking (always starts with 0, the reported frame).
+
+    A long clip is reported at e.g. one frame per second, too sparse to follow anybody, so extra frames in
+    between are analysed as well. They only feed the IDs and are not reported."""
+    extra = math.ceil(settings.track_min_fps * stride / max(fps, 1e-6))
+    budget = settings.track_max_frames // max(1, report_frames)
+    n = max(1, min(stride, extra, budget))
+    return sorted({round(j * stride / n) for j in range(n)})
+
+
+def _track_people(path: Path, det: PersonDetector, stride: int, max_frames: int, fps: float, total: int,
+                  use_static_filter: bool) -> tuple[dict[int, list[Track]], str]:
+    """Pass 1: detect people over the whole clip and settle who is who. Returns {frame index: people}, tracker name."""
+    reid = get_person_reid()
+    expected = min(max_frames, math.ceil(total / stride)) if total > 0 else max_frames
+    offsets = set(_tracking_offsets(stride, fps, expected))
     cap = cv2.VideoCapture(str(path))
-    reader = _PrefetchCap(cap)
-    out: list[list] = []
+    reader = _PrefetchCap(cap, want=lambda i: i % stride in offsets)
+    camera = CameraMotion()
+    dets: list[list] = []
+    cams: list[np.ndarray] = []
+    index: list[int] = []
     idx = 0
     try:
-        while len(out) < max_frames:
+        while idx < stride * max_frames:
             ok, frame = reader.read()
             if not ok:
                 break
-            if idx % stride != 0:
-                idx += 1
-                continue
-            if frame is None or not isinstance(frame, np.ndarray):
-                idx += 1
-                continue
-            out.append(det.detect(_maybe_downscale(frame)))
+            if idx % stride in offsets and isinstance(frame, np.ndarray):
+                frame = _maybe_downscale(frame)
+                found = det.detect(frame)
+                boxes = [d.bbox for d in found]
+                if reid is not None:
+                    for d, vec in zip(found, reid.embed(frame, boxes)):
+                        d.embedding = vec
+                cams.append(camera.update(frame, boxes))
+                dets.append(found)
+                index.append(idx)
             idx += 1
     finally:
         reader.close()
         cap.release()
-    return out
+
+    if use_static_filter:
+        # the filter's "seen over N frames" rule is meant per reported frame
+        dets, n_static = suppress_static_detections(
+            dets, min_span=10 * len(offsets), max_mean_conf=settings.static_filter_max_conf
+        )
+        if n_static:
+            logger.info("pipeline.detect static_filter removed %d fixed-object detections", n_static)
+
+    people = assign_identities(dets, [i / fps for i in index], cameras=cams, report=[i % stride == 0 for i in index])
+    logger.info("pipeline.track frames=%d reid=%s people=%d", len(index), reid is not None,
+                max((t.track_id for f in people for t in f), default=0))
+    return dict(zip(index, people)), "reid-identity" if reid is not None else "motion-identity"
 
 
 def process_video_file(
@@ -474,7 +555,6 @@ def process_video_file(
 
     path = ensure_opencv_readable(path)
     det = detector or get_person_detector()
-    tracker = CentroidTracker()
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise ValueError(f"Cannot open video (unsupported or corrupt): {path.name}")
@@ -555,17 +635,13 @@ def process_video_file(
         frames_dir.mkdir(parents=True, exist_ok=True)
 
     use_static_filter = settings.static_filter_enabled if static_filter is None else static_filter
-    pre_dets: list[list] | None = None
-    if use_static_filter and not use_density:
-        pre_dets = _precompute_detections(path, det, stride, max_frames)
-        pre_dets, n_static = suppress_static_detections(
-            pre_dets, max_mean_conf=settings.static_filter_max_conf
-        )
-        if n_static:
-            logger.info("pipeline.detect static_filter removed %d fixed-object detections", n_static)
+    people_at: dict[int, list[Track]] = {}
+    tracker_name = "optical-flow"
+    if not use_density:
+        people_at, tracker_name = _track_people(path, det, stride, max_frames, fps, total, use_static_filter)
 
     sink = _AsyncSink(writer, frames_dir) if (writer is not None or frames_dir is not None) else None
-    reader = _PrefetchCap(cap)
+    reader = _PrefetchCap(cap, want=None if use_density else (lambda i: i % stride == 0))
 
     while processed < max_frames:
         ok, frame = reader.read()
@@ -649,11 +725,7 @@ def process_video_file(
             idx += 1
             continue
 
-        if pre_dets is not None and processed < len(pre_dets):
-            detections = pre_dets[processed]
-        else:
-            detections = det.detect(frame)
-        active = tracker.update(detections)
+        active = people_at.get(idx, [])
         for t in active:
             seen_tracks.add(t.track_id)
 
@@ -858,7 +930,7 @@ def process_video_file(
     return VideoDetectionResult(
         engine=dcounter.label if use_density else det.info.name,
         backend="density-map" if use_density else det.info.backend,
-        tracker="optical-flow" if use_density else "centroid-iou",
+        tracker=tracker_name,
         fps=round(fps, 3),
         frame_count=total,
         frames_processed=processed,
