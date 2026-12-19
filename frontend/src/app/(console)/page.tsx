@@ -60,10 +60,10 @@ export default function OverviewPage() {
       <SituationBoard zones={zones} openAlerts={openAlerts} loading={loading} />
 
       <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
-        <Kpi tint={1} icon="users" label="People in view" value={waiting ? "—" : peopleInView.toLocaleString()} sub="across all zones" />
+        <Kpi tint={1} icon="users" label="People in view" value={waiting ? "—" : peopleInView.toLocaleString()} sub="at the busiest moment of the last clip" />
         <Kpi tint={2} ring={{ percent: noData ? 0 : maxRisk, band: bandOfScore(maxRisk) }} label="Peak risk score" value={waiting || noData ? "—" : maxRisk.toFixed(1)} sub={noData ? "no data yet" : `zone ${peakZone}`} />
         <Kpi tint={3} icon="bell" label="Open alerts" value={openAlerts} sub="need a decision" />
-        <Kpi tint={4} icon="camera" label="Cameras active" value={`${cams.filter((c) => c.is_active).length} / ${cams.length}`} sub={`${venue?.zones.length ?? 0} zones monitored`} />
+        <Kpi tint={4} icon="camera" label="Cameras registered" value={`${cams.filter((c) => c.is_active).length} / ${cams.length}`} sub="demo camera list; uploads are one camera view" />
       </div>
 
       <div className="grid gap-4 md:gap-5 xl:grid-cols-12">

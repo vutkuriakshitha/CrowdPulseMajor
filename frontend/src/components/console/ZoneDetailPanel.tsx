@@ -7,12 +7,12 @@ const LABELS: Record<string, string> = {
   density_norm: "Crowd density vs safe capacity",
   speed_drop: "Walking speed drop",
   opposing_flow: "Opposing movement",
-  group_cohesion: "Dense groups forming",
+  group_cohesion: "People close together",
   abnormal_motion: "Abnormal motion",
   exit_pressure: "Exit queue pressure",
   weather_factor: "Weather",
-  time_prior: "Event phase congestion",
-  historical_hotspot: "Known hotspot",
+  time_prior: "Event phase (venue setting)",
+  historical_hotspot: "Known hotspot (venue setting)",
   emergency_flag: "Active emergency",
   forecast_surge: "Predicted surge",
 };
@@ -60,11 +60,14 @@ export function ZoneDetailPanel({ zone }: { zone: TwinZoneCard | null }) {
       </div>
 
       <dl className="mt-4 grid grid-cols-2 gap-2">
-        <Stat label="People" value={num(zone.metrics?.count).toLocaleString()} />
-        <Stat label="Density per m²" value={num(zone.metrics?.density).toFixed(2)} />
+        <Stat label="People (busiest moment)" value={num(zone.metrics?.count).toLocaleString()} />
+        <Stat label="Density in camera view /m²" value={num(zone.metrics?.density).toFixed(2)} />
         <Stat label="Walking speed (m/s)" value={num(zone.metrics?.mean_speed).toFixed(2)} />
         <Stat label="Opposing flow" value={num(zone.metrics?.opposing_flow).toFixed(2)} />
-        {zone.zone.area_m2 != null && <Stat label="Area (m²)" value={num(zone.zone.area_m2).toLocaleString()} />}
+        {num(zone.metrics?.density) > 0 && (
+          <Stat label="Camera view (m²)" value={(num(zone.metrics?.count) / num(zone.metrics?.density)).toFixed(0)} />
+        )}
+        {zone.zone.area_m2 != null && <Stat label="Whole zone (m²)" value={num(zone.zone.area_m2).toLocaleString()} />}
         {zone.zone.capacity != null && <Stat label="Capacity" value={num(zone.zone.capacity).toLocaleString()} />}
       </dl>
 

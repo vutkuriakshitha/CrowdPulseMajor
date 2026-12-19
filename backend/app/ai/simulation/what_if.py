@@ -304,7 +304,7 @@ class WhatIfSimulator:
             parts.append(f"Rainfall {scenario.rainfall_mm_h:.0f} mm/h.")
         if scenario.vip_zone:
             parts.append(f"VIP ingress in zone {scenario.vip_zone}.")
-        parts.append(f"Congested zones: {', '.join(sorted(set(congested))) or 'none'}.")
+        parts.append(f"Zones at high risk (60+): {', '.join(sorted(set(congested))) or 'none'}.")
         if delta > 0.5:
             parts.append("Predicted risk is higher than if nothing changes — prepare actions in advance.")
         elif delta < -0.5:

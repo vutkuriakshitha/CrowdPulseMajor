@@ -470,11 +470,10 @@ class _AsyncSink:
         self._t.start()
 
     def _run(self) -> None:
+        # No idle time-out: person-ID matching can take minutes before the first frame arrives, and a
+        # writer that had quit would leave put() waiting forever (the analysis then hung on "Processing").
         while True:
-            try:
-                item = self._q.get(timeout=60)
-            except queue.Empty:
-                return
+            item = self._q.get()
             if item is None:
                 return
             frame, n = item
@@ -487,11 +486,38 @@ class _AsyncSink:
                 logger.warning("annotated frame %s could not be written", n)
 
     def put(self, frame: np.ndarray, n: int) -> None:
-        self._q.put((frame, n))
+        while True:
+            if not self._t.is_alive():
+                raise RuntimeError("annotated video writer stopped")
+            try:
+                self._q.put((frame, n), timeout=5)
+                return
+            except queue.Full:
+                continue
 
     def close(self) -> None:
-        self._q.put(None)
-        self._t.join()
+        if self._t.is_alive():
+            self._q.put(None)
+            self._t.join()
+
+
+def _track_camera(frame: np.ndarray, k: int, state: dict, out: dict) -> None:
+    """Add how far the camera has panned since the first frame (phase correlation on a small grey copy).
+
+    A weak match (a cut to another scene, heavy motion blur) counts as no pan for that step."""
+    h, w = frame.shape[:2]
+    s = min(1.0, 320.0 / max(w, 1))
+    gray = np.float32(cv2.cvtColor(cv2.resize(frame, None, fx=s, fy=s, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY))
+    prev = state.get("gray")
+    if prev is not None and prev.shape == gray.shape:
+        if state.get("win") is None or state["win"].shape != gray.shape:
+            state["win"] = cv2.createHanningWindow(gray.shape[::-1], cv2.CV_32F)
+        (dx, dy), response = cv2.phaseCorrelate(prev, gray, state["win"])
+        if response >= 0.15 and abs(dx) < 0.25 * gray.shape[1] and abs(dy) < 0.25 * gray.shape[0]:
+            state["x"] += dx / s
+            state["y"] += dy / s
+    state["gray"] = gray
+    out[k] = (float(state["x"]), float(state["y"]))
 
 
 @contextmanager
@@ -664,6 +690,10 @@ def process_video_file(
     zone_series: dict[str, list[int]] = {z.code: [] for z in zone_defs}
     seen_tracks: set[int] = set()
     prev_centroids: dict[int, tuple[float, float, float]] = {}  # tid -> x,y,t
+    # Camera pan per processed frame (pixels of the analysed frame), so a panning camera is not read as
+    # everybody walking. Positions used for speed and direction are taken relative to the background.
+    cam_shift: dict[int, tuple[float, float]] = {}
+    cam_prev: dict[str, object] = {"gray": None, "x": 0.0, "y": 0.0}
 
     writer: cv2.VideoWriter | None = None
     annotated_path: str | None = None
@@ -721,8 +751,10 @@ def process_video_file(
         frame_headings: list[float] = []
 
         zone_counts: dict[str, int] = {z.code: 0 for z in zone_defs}
+        cx, cy = cam_shift.get(k, (0.0, 0.0))
         for t in active:
             foot = ((t.bbox[0] + t.bbox[2]) / 2.0, t.bbox[3])
+            ground = (foot[0] - cx, foot[1] - cy)  # where the feet are relative to the background
             z = assigner.assign(foot) if assigner else None
             zc = z.code if z else None
             if zc:
@@ -731,8 +763,8 @@ def process_video_file(
                 TrackSample(
                     track_id=t.track_id,
                     zone_code=zc,
-                    x=foot[0],
-                    y=foot[1],
+                    x=ground[0],
+                    y=ground[1],
                     time_sec=t_sec,
                     confidence=t.confidence,
                     height_px=float(t.bbox[3] - t.bbox[1]),
@@ -741,13 +773,13 @@ def process_video_file(
             prev = prev_centroids.get(t.track_id)
             if prev:
                 dt = max(t_sec - prev[2], 1e-3)
-                dist = float(np.hypot(foot[0] - prev[0], foot[1] - prev[1]))
+                dist = float(np.hypot(ground[0] - prev[0], ground[1] - prev[1]))
                 ppm = max(float(t.bbox[3] - t.bbox[1]) / 1.7, 1.0)  # a person is about 1.7 m tall
                 speed = min((dist / ppm) / dt, 3.5)
                 frame_speeds.append(speed)
                 if speed >= 0.3:  # standing people only jitter
-                    frame_headings.append(float(np.arctan2(foot[1] - prev[1], foot[0] - prev[0])))
-            prev_centroids[t.track_id] = (foot[0], foot[1], t_sec)
+                    frame_headings.append(float(np.arctan2(ground[1] - prev[1], ground[0] - prev[0])))
+            prev_centroids[t.track_id] = (ground[0], ground[1], t_sec)
 
         for code in zone_series:
             zone_series[code].append(int(zone_counts.get(code, 0)))
@@ -871,6 +903,9 @@ def process_video_file(
             processed += 1
             idx += 1
             continue
+
+        with sw.lap("camera motion"):
+            _track_camera(frame, processed, cam_prev, cam_shift)
 
         if pre_dets is not None and processed < len(pre_dets):
             detections = pre_dets[processed]

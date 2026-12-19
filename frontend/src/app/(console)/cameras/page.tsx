@@ -12,7 +12,7 @@ export default function CamerasPage() {
     <div className="space-y-4">
       {cams.length > 0 && (
         <p className="text-sm text-mist">
-          {active} of {cams.length} cameras active. Live video is not shown here, only each camera&rsquo;s stream settings.
+          {active} of {cams.length} cameras registered for the demo venue. These are stream settings for a live setup; an uploaded video is analysed as one camera view and is not linked to these entries.
         </p>
       )}
       {loading && !venue ? (

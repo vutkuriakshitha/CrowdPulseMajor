@@ -14,6 +14,9 @@ from typing import Dict, List
 import numpy as np
 
 
+_RATE_PER_MIN = 0.03  # at most 3 % more or fewer people per minute from the zone's own in/out flow
+
+
 @dataclass
 class ZoneNodeState:
     zone_id: str
@@ -58,8 +61,10 @@ class ZoneGraphForecaster:
                     neigh_mean = float(np.mean([dens[n] for n in neighbors]))
                 else:
                     neigh_mean = d
-                # gated temporal update
-                local = d + 0.08 * net_flow.get(z, 0.0)
+                # gated temporal update. inflow/outflow are relative rates (outflow comes from walking speed
+                # in m/s, so it is not a density): they change the zone's density by a few percent per minute
+                # instead of being subtracted from it, which used to push every walking crowd to 0.
+                local = d * (1.0 + _RATE_PER_MIN * float(np.clip(net_flow.get(z, 0.0), -1.0, 1.0)))
                 diffused = (1 - self.alpha) * local + self.alpha * neigh_mean
                 # congestion feedback: high density slows outflow -> residual accumulation
                 pressure = max(0.0, diffused - 3.5) * 0.05

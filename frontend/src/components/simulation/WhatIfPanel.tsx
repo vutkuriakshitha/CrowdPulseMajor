@@ -185,7 +185,7 @@ export function WhatIfPanel({ exits, zoneCodes }: Props) {
 
             <p className="text-sm leading-relaxed text-ink">{result.narrative}</p>
             <p className="text-sm text-mist">
-              Congested zones: <span className="font-semibold text-ink">{(result.congested_zones || []).join(", ") || "none"}</span>
+              Zones at high risk (60+): <span className="font-semibold text-ink">{(result.congested_zones || []).join(", ") || "none"}</span>
             </p>
 
             {(result.options || []).length > 0 && (

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends
@@ -90,7 +90,7 @@ def _build_live_context(body: ReportRequest) -> IncidentContext:
         for alert in sorted(alerts[:12], key=lambda a: a.get("created_at") or 0):
             ts = alert.get("created_at")
             if isinstance(ts, (int, float)):
-                tlabel = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%H:%M:%S")
+                tlabel = datetime.fromtimestamp(ts).astimezone().strftime("%H:%M:%S")
             else:
                 tlabel = "—"
             band = (alert.get("band") or "").upper()
@@ -110,7 +110,7 @@ def _build_live_context(body: ReportRequest) -> IncidentContext:
                     continue
                 ts = act.get("acked_at")
                 tlabel = (
-                    datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%H:%M:%S")
+                    datetime.fromtimestamp(ts).astimezone().strftime("%H:%M:%S")
                     if isinstance(ts, (int, float))
                     else "—"
                 )
@@ -121,12 +121,10 @@ def _build_live_context(body: ReportRequest) -> IncidentContext:
                     }
                 )
         if not timeline:
+            now = datetime.now().astimezone().strftime("%H:%M")  # the control room's own clock
             timeline = [
-                {"t": datetime.now(timezone.utc).strftime("%H:%M"), "event": "Report generated from current twin state"},
-                {
-                    "t": "—",
-                    "event": f"Peak zone {peak_zone or 'n/a'} at DCRS {peak_dcrs:.1f}",
-                },
+                {"t": now, "event": "Report generated from current twin state"},
+                {"t": now, "event": f"Highest risk: zone {peak_zone or 'n/a'} at DCRS {peak_dcrs:.1f}, no alerts raised"},
             ]
 
     metrics = body.metrics_summary

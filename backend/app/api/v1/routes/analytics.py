@@ -27,6 +27,11 @@ def _band(dcrs: float) -> str:
     return _risk.band(dcrs).value
 
 
+from app.ai.risk.dcrs import DCRSEngine  # noqa: E402
+
+_engine = DCRSEngine()
+
+
 def _estimate_dcrs(density: float, exit_pressure: float = 0.4) -> float:
     """Level-A chart estimate when per-frame DCRS is unavailable."""
     density_norm = min(2.0, density / 4.0)
@@ -76,8 +81,9 @@ async def historical_hotspots(db: AsyncSession = Depends(get_db)):
         band = risk_data.get("band") or _band(dcrs)
         hist = float(m.historical_hotspot)
 
-        live_factor = min(1.0, dcrs / 100.0)
-        rank_score = round(0.55 * hist + 0.45 * live_factor, 4)
+        # Rank by the measured risk score. The historical value is a venue setting, not a measurement,
+        # so it only breaks ties (it used to outweigh the live score and put the emptiest zone first).
+        rank_score = round(min(1.0, dcrs / 100.0), 4)
 
         rows.append(
             {
@@ -95,14 +101,14 @@ async def historical_hotspots(db: AsyncSession = Depends(get_db)):
                 "congestion_index": round(m.forecast_surge, 3),
                 "recommendation": (
                     "Pre-stage marshals and open secondary exit 15m before peak"
-                    if hist >= 0.4 or dcrs >= 60 or m.density >= 2.0
+                    if dcrs >= 60 or m.density >= 2.0
                     else "Monitor with standard staffing"
                 ),
             }
         )
 
     rows.sort(
-        key=lambda r: (r["rank_score"], r["current_dcrs"]),
+        key=lambda r: (r["current_dcrs"], r["historical_score"]),
         reverse=True,
     )
 
@@ -210,7 +216,11 @@ async def crowd_trends(
             # FOV-ish density consistent with Level A process_video heuristic.
             fov = max(6.0, min(area * 0.08, 20.0))
             density = round(count / fov, 3)
-            dcrs = _estimate_dcrs(density, exit_p)
+            if m is not None:
+                # the real risk formula with this moment's density, so the line meets the zone's score
+                dcrs = round(_engine.evaluate(m.model_copy(update={"density": density, "count": count}))[0].dcrs, 2)
+            else:
+                dcrs = _estimate_dcrs(density, exit_p)
 
             points.append(
                 {
@@ -236,7 +246,7 @@ async def crowd_trends(
                 "points": points,
                 "series": {
                     "density": "people/m² (FOV)",
-                    "dcrs": "estimated from density",
+                    "dcrs": "risk score with each moment's density",
                 },
             }
 

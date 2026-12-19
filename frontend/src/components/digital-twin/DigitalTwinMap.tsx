@@ -110,7 +110,7 @@ export function DigitalTwinMap({
                 {band === "unmonitored" ? "—" : z.risk.dcrs?.toFixed(0)}
               </text>
               <text x={x} y={y + 40} textAnchor="middle" fill="rgb(var(--c-mist))" fontSize={15} className="twin-detail">
-                {band === "unmonitored" ? "No data" : `${z.metrics?.count ?? 0} people, ${(z.metrics?.density ?? 0).toFixed(1)}/m²`}
+                {band === "unmonitored" ? "No data" : `${z.metrics?.count ?? 0} people, ${(z.metrics?.density ?? 0).toFixed(2)}/m²`}
               </text>
             </g>
           );
