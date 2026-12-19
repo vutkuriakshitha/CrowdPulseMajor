@@ -963,6 +963,7 @@ def process_video_file(
                     frame_h=height,
                     max_gap_sec=settings.reid_max_gap_sec,
                     use_appearance=embedder is not None,
+                    camera_shift=cam_shift,
                 )
                 logger.info("person IDs: %s (fingerprint=%s)", id_info, embedder.method if embedder else "none")
                 if embedder is not None and not id_info.get("appearance_weak", True):

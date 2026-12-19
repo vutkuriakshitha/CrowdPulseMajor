@@ -4,14 +4,19 @@ The frame-by-frame tracker (tracker.py) decides which boxes are shown. It can st
 several numbers (they left and came back, or two people swapped while crossing). This module runs
 once the whole clip has been tracked and fixes the numbering:
 
-1. cut a track where the person's appearance clearly changes (a swap while crossing),
-2. join pieces that belong to the same person, using appearance, where the person was last seen and
+1. give two tracks that exchanged people while crossing their own person back,
+2. cut a track where the person's appearance clearly changes,
+3. drop the extra box where the detector boxed one person twice for a moment,
+4. join pieces that belong to the same person, using appearance, where the person was last seen and
    how long they were gone (never two pieces that share a frame, so one frame never shows an ID twice),
-3. drop IDs that are not convincing as a person (see ``_is_person``), so a cat or a cart is not counted,
-4. number the people 1, 2, 3 ... in the order they first appear. A number is used once and never again.
+5. drop IDs that are not convincing as a person (see ``_is_person``), so a cat or a cart is not counted,
+6. number the people 1, 2, 3 ... in the order they first appear. A number is used once and never again.
 
-A box whose ID was dropped is missing from the returned mapping; the caller leaves it out of the drawing
-and of every count.
+Places are compared relative to the background when the camera's pan is known, so a person is not thought to
+have moved because the camera did.
+
+A box that was dropped is missing from the returned mapping; the caller leaves it out of the drawing and of
+every count.
 """
 
 from __future__ import annotations
@@ -90,8 +95,9 @@ def _is_person(obs: list[Obs]) -> bool:
 
 def _calibrate(frames: list[list[Obs]], tracks: dict[int, list[Obs]], default_tau: float):
     """Learn from this clip how alike the same person looks (consecutive sightings in one track) and
-    how alike different people look (two boxes in one frame). Returns (tau, tau_far, tau_split, weak):
-    tau to join pieces right next to each other, tau_far (stricter) to give an old ID back after a gap."""
+    how alike different people look (two boxes in one frame). Returns (tau, tau_far, tau_alone,
+    tau_split, weak): tau to join pieces right next to each other, tau_far (stricter) to give an old ID back after
+    a gap, tau_alone (strictest) when only the appearance speaks for it, not the place."""
     pos: list[float] = []
     for seq in tracks.values():
         for a, b in zip(seq, seq[1:]):
@@ -106,12 +112,12 @@ def _calibrate(frames: list[list[Obs]], tracks: dict[int, list[Obs]], default_ta
         if len(neg) > 6000:
             break
     if len(pos) < 12 or len(neg) < 12:
-        return default_tau, default_tau, max(0.3, default_tau - 0.25), False
+        return default_tau, default_tau, default_tau, max(0.3, default_tau - 0.25), False
     pos_lo = float(np.percentile(pos, 10))
     neg_hi = float(np.percentile(neg, 90))
     sep = pos_lo - neg_hi
     if sep < 0.04:
-        return default_tau, default_tau, 0.0, True  # people look too alike (uniforms): do not trust appearance
+        return default_tau, default_tau, default_tau, 0.0, True  # people look too alike (uniforms): do not trust appearance
     # "same person" must beat what different people in this clip score, with a margin. Sightings of the
     # same person a few seconds apart look a bit less alike than consecutive ones, so the bar is
     # well below the consecutive-frame level.
@@ -120,7 +126,125 @@ def _calibrate(frames: list[list[Obs]], tracks: dict[int, list[Obs]], default_ta
     # Somebody else in similar clothes can pass tau once there are many people to choose from, so a person who
     # was out of sight must look clearly more like themselves than like a stranger.
     tau_far = float(np.clip(neg_hi + 0.6 * sep, tau, 0.95))
-    return tau, tau_far, tau_split, False
+    # Out at one edge of the picture and in at another: as alike as the same person from one frame to the next.
+    tau_alone = float(np.clip(pos_lo, tau_far, 0.95))
+    return tau, tau_far, tau_alone, tau_split, False
+
+
+_SWAP_WINDOW = 4  # sightings compared on each side of a possible swap
+_SWAP_SKIP = (0, 4)  # frames left out on each side: people who cross slowly share their boxes for a while
+_SWAP_MARGIN = 0.15  # how much better (per person) the exchanged reading must be
+
+
+def _undo_swaps(tracks: dict[int, list[Obs]], tau: float, ground) -> int:
+    """When two people cross, the tracker can carry on with the wrong one. While they overlap, a box shows both,
+    so neither track changes suddenly and ``_split_tracks`` sees nothing. Comparing the two tracks with each
+    other does show it: what A looked like before matches B afterwards, and the other way round."""
+
+    def sides(seq: list[Obs], k: int, skip: int):
+        reach = skip + 2 * _SWAP_WINDOW
+        return ([o for o in seq if k - reach < o.k <= k - skip][-_SWAP_WINDOW:],
+                [o for o in seq if k + skip < o.k <= k + reach][:_SWAP_WINDOW])
+
+    swapped: list[tuple[int, int, int]] = []  # one crossing is corrected once, never back and forth
+
+    def best_swap():
+        best = None
+        tids = sorted(tracks)
+        for n, a in enumerate(tids):
+            for b in tids[n + 1:]:
+                sa, sb = tracks[a], tracks[b]
+                for k in range(max(sa[0].k, sb[0].k), min(sa[-1].k, sb[-1].k)):
+                    if any({a, b} == {p, q} and abs(k - j) <= 2 * _SWAP_WINDOW for p, q, j in swapped):
+                        continue
+                    last_a = next((o for o in reversed(sa) if o.k <= k), None)
+                    last_b = next((o for o in reversed(sb) if o.k <= k), None)
+                    if last_a is None or last_b is None or min(last_a.k, last_b.k) < k - 2 * _SWAP_WINDOW:
+                        continue
+                    size = max(1.0, *(o.bbox[3] - o.bbox[1] for o in (last_a, last_b)))
+                    if float(np.linalg.norm(ground(last_a) - ground(last_b))) > size:
+                        continue  # they were not next to each other, so they cannot have been mixed up
+                    for skip in _SWAP_SKIP:
+                        parts = (*sides(sa, k, skip), *sides(sb, k, skip))
+                        if any(len(p) < 2 for p in parts):
+                            continue
+                        a0, a1, b0, b1 = (_mean_emb(p) for p in parts)
+                        if any(e is None for e in (a0, a1, b0, b1)):
+                            continue
+                        keep_a, keep_b, a_to_b, b_to_a = (float(x @ y) for x, y in ((a0, a1), (b0, b1), (a0, b1), (b0, a1)))
+                        gain = a_to_b + b_to_a - keep_a - keep_b
+                        if (gain >= 2 * _SWAP_MARGIN and a_to_b > keep_a and b_to_a > keep_b
+                                and a_to_b + b_to_a >= 2 * tau and (best is None or gain > best[0])):
+                            best = (gain, a, b, k)
+        return best
+
+    done = 0
+    while done < len(tracks):
+        best = best_swap()
+        if best is None:
+            break
+        _gain, a, b, k = best
+        sa, sb = tracks[a], tracks[b]
+        tracks[a] = [o for o in sa if o.k <= k] + [o for o in sb if o.k > k]
+        tracks[b] = [o for o in sb if o.k <= k] + [o for o in sa if o.k > k]
+        swapped.append((a, b, k))
+        done += 1
+    return done
+
+
+_DOUBLE_MAX_FRAMES = 3  # a detector double lasts a moment; two people next to each other last longer
+_DOUBLE_OVERLAP = 0.3  # share of the smaller box that lies inside the other one, in every shared frame
+_DOUBLE_INSIDE = 0.5  # the same, when nothing but the overlap says it is a double
+
+
+def _inside(a, b) -> float:
+    iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+    return max(0.0, iw) * max(0.0, ih) / max(small, 1e-9)
+
+
+def _drop_double_boxes(pieces: list[list[Obs]], tau: float, tau_far: float, ground) -> tuple[list[list[Obs]], int]:
+    """The detector sometimes puts two boxes on one person for a moment (whole body and upper body).
+
+    * A whole piece of at most 3 boxes, each largely inside the same other track, is an extra box: leave it out.
+    * A piece that starts on top of another one just as that one ends is the tracker moving over to the second
+      box. Drop the shared boxes of the new piece and let the rest continue the first one."""
+
+    def apart(p: Obs, q: Obs) -> float:
+        """Distance at the feet or at the head, whichever fits: the lower body may be hidden in one box."""
+        feet = ground(p) - ground(q)
+        up = np.array([0.0, (p.bbox[3] - p.bbox[1]) - (q.bbox[3] - q.bbox[1])])
+        return float(min(np.linalg.norm(feet), np.linalg.norm(feet - up)))
+
+    pieces = [list(p) for p in pieces]
+    dropped = 0
+    for y in sorted(range(len(pieces)), key=lambda i: len(pieces[i])):
+        for x in range(len(pieces)):
+            py, px = pieces[y], pieces[x]
+            if x == y or not px or not py or len(py) > len(px) and px[0].k > py[0].k:
+                continue
+            at = {o.k: o for o in px}
+            both = [(at[o.k], o) for o in py if o.k in at]
+            if not 1 <= len(both) <= _DOUBLE_MAX_FRAMES:
+                continue
+            lap = min(_inside(p.bbox, q.bbox) for p, q in both)
+            ex, ey = _mean_emb(px), _mean_emb(py)
+            if ex is None or ey is None or lap < _DOUBLE_OVERLAP:
+                continue
+            s = float(ex @ ey)
+            if len(both) == len(py):
+                if len(px) > len(py) and lap >= _DOUBLE_INSIDE and s >= tau_far:
+                    dropped += len(py)
+                    pieces[y] = []
+            elif px[0].k < py[0].k and py[0].k == both[0][1].k and px[-1].k == both[-1][1].k:
+                rest = py[len(both):]
+                size = max(1.0, px[-1].bbox[3] - px[-1].bbox[1])
+                near = apart(px[-1], rest[0]) <= 0.5 * size and rest[0].k - px[-1].k <= 2
+                if near and s >= (tau if lap >= _DOUBLE_INSIDE else tau_far):
+                    dropped += len(both)
+                    pieces[x] = px + rest
+                    pieces[y] = []
+    return [p for p in pieces if p], dropped
 
 
 def _split_tracks(tracks: dict[int, list[Obs]], tau_split: float) -> list[list[Obs]]:
@@ -165,8 +289,16 @@ def resolve_identities(
     max_gap_sec: float = 6.0,
     use_appearance: bool = True,
     default_tau: float = 0.85,
+    camera_shift: dict[int, tuple[float, float]] | None = None,
 ) -> tuple[dict[tuple[int, int], int], dict]:
-    """Return ({(frame index, tracker number): final ID}, info). Boxes that are not a person have no entry."""
+    """Return ({(frame index, tracker number): final ID}, info). Boxes that are not a person have no entry.
+
+    camera_shift: for each frame, how far the picture has moved since the first one (pixels)."""
+    shift = camera_shift or {}
+
+    def ground(o: Obs) -> np.ndarray:
+        return _foot(o.bbox) - np.asarray(shift.get(o.k, (0.0, 0.0)), dtype=np.float64)
+
     tracks: dict[int, list[Obs]] = {}
     for fr in frames:
         for o in fr:
@@ -180,19 +312,23 @@ def resolve_identities(
         for seq in tracks.values():
             for o in seq:
                 o.emb = None
-    tau, tau_far, tau_split, weak = (
-        _calibrate(frames, tracks, default_tau) if use_appearance else (default_tau, default_tau, 0.0, True)
+    tau, tau_far, tau_alone, tau_split, weak = (
+        _calibrate(frames, tracks, default_tau) if use_appearance else (default_tau, default_tau, default_tau, 0.0, True)
     )
+    n_swaps = _undo_swaps(tracks, tau, ground) if (use_appearance and not weak) else 0
     pieces = _split_tracks(tracks, tau_split) if (use_appearance and not weak) else [list(s) for s in tracks.values()]
+    n_splits = len(pieces) - len(tracks)
+    n_double = 0
+    if use_appearance and not weak:
+        pieces, n_double = _drop_double_boxes(pieces, tau, tau_far, ground)
     frags = [_Frag(p, {o.k for o in p}) for p in pieces]
-    n_splits = len(frags) - len(tracks)
 
     max_gap = max(3, int(round(max_gap_sec * max(fps_eff, 0.5))))
     info_f = []
     for f in frags:
         tail = f.obs[-3:]
         head = f.obs[:3]
-        feet = [_foot(o.bbox) for o in tail]
+        feet = [ground(o) for o in tail]
         if len(tail) >= 2 and tail[-1].k > tail[0].k:
             vel = (feet[-1] - feet[0]) / float(tail[-1].k - tail[0].k)
         else:
@@ -200,7 +336,7 @@ def resolve_identities(
         info_f.append(
             {
                 "tail": _mean_emb(tail), "head": _mean_emb(head), "mean": _mean_emb(f.obs),
-                "foot_last": feet[-1], "foot_first": _foot(f.obs[0].bbox), "vel": vel,
+                "foot_last": feet[-1], "foot_first": ground(f.obs[0]), "vel": vel,
                 "h": float(np.mean([max(1.0, o.bbox[3] - o.bbox[1]) for o in tail])),
                 "border_end": _touches_border(f.obs[-1].bbox, frame_w, frame_h),
                 "border_start": _touches_border(f.obs[0].bbox, frame_w, frame_h),
@@ -219,8 +355,10 @@ def resolve_identities(
             if g > max_gap:
                 continue
             iy = info_f[yi]
-            pred = ix["foot_last"] + ix["vel"] * g
-            d = float(np.linalg.norm(pred - iy["foot_first"])) / ix["h"]
+            # nearest point on the way they were heading: they may have walked on, slowed down or stopped
+            walk, back = ix["vel"] * g, iy["foot_first"] - ix["foot_last"]
+            part = float(np.clip((back @ walk) / max(float(walk @ walk), 1e-9), 0.0, 1.0))
+            d = float(np.linalg.norm(back - part * walk)) / ix["h"]
             gate = min(4.0, 1.0 + 0.5 * (g - 1))
             border_both = ix["border_end"] and iy["border_start"]
             sim = None
@@ -233,7 +371,7 @@ def resolve_identities(
                 if g <= 2 and d <= 0.5:
                     need = tau - 0.05  # right where they were a moment ago
                 else:
-                    need = tau_far + min(0.05, 0.005 * (g / max(fps_eff, 0.5)))  # stricter the longer they were gone
+                    need = (tau_far if d <= gate else tau_alone) + min(0.05, 0.005 * (g / max(fps_eff, 0.5)))  # stricter the longer they were gone
                     far.add((xi, yi))
                 if sim < need:
                     continue
@@ -297,7 +435,7 @@ def resolve_identities(
         for o in chains[root]:
             mapping[(o.k, o.tid)] = new_id
     info = {
-        "ids": len(order), "raw_tracks": len(tracks), "splits": n_splits, "links": n_links,
+        "ids": len(order), "raw_tracks": len(tracks), "splits": n_splits, "swaps": n_swaps, "links": n_links, "double_boxes": n_double,
         "not_people": n_all - len(chains), "tau": round(tau, 3), "tau_far": round(tau_far, 3), "appearance_weak": weak,
     }
     return mapping, info

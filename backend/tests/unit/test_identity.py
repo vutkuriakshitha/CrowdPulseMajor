@@ -142,6 +142,75 @@ def test_no_id_is_handed_back_when_two_people_fit_equally_well():
     assert mapping[(20, 6)] not in {mapping[(0, 4)], mapping[(0, 5)]}
 
 
+def _panned(seen_at):
+    """D stands still and is hidden for a moment, exactly while the camera pans 800 px. New tracker number after."""
+    pan = {k: 100.0 * min(max(k - 5, 0), 8) for k in range(20)}
+    frames = [[Obs(k, t, _box(x + pan[k]), _emb(p)) for t, p, x in ((1, "A", 200), (2, "B", 400), (3, "C", 600))]
+              for k in range(20)]
+    for k in range(6):
+        frames[k].append(Obs(k, 4, _box(1000 + pan[k]), _emb("D")))
+    for k in range(13, 20):
+        frames[k].append(Obs(k, 5, _box(seen_at + pan[k]), _emb("D")))
+    return resolve_identities(frames, fps_eff=2.0, frame_w=2 * W, frame_h=2 * H,
+                              camera_shift={k: (v, 0.0) for k, v in pan.items()})
+
+
+def test_person_hidden_while_the_camera_pans_keeps_the_id():
+    mapping, info = _panned(1000)
+    assert mapping[(0, 4)] == mapping[(19, 5)]
+    assert info["ids"] == 4
+
+
+def test_place_is_judged_against_the_background_not_the_picture():
+    mapping, _ = _panned(200)  # same spot in the PICTURE as before, but really 800 px away
+    assert mapping[(0, 4)] != mapping[(19, 5)]
+
+
+def test_second_box_on_one_person_is_not_a_second_person():
+    frames = _clip(20)
+    for k in range(10):
+        frames[k].append(Obs(k, 4, _box(850), _emb("D"), 0.8))
+    for k in range(8, 20):  # upper body only (legs hidden), on top of the first box for two frames, then alone
+        frames[k].append(Obs(k, 5, (825.0, 330.0, 875.0, 390.0), _emb("D"), 0.6))
+    for k in (14, 15):  # an extra box inside B's box
+        frames[k].append(Obs(k, 6, (430.0, 340.0, 470.0, 420.0), _emb("B"), 0.5))
+    mapping, info = resolve_identities(frames, fps_eff=7.0, frame_w=W, frame_h=H)
+    assert info["ids"] == 4
+    assert mapping[(0, 4)] == mapping[(19, 5)]
+    assert all(sum(1 for (f, _t) in mapping if f == k) == 4 for k in range(20))  # nobody counted twice
+
+
+def test_two_people_next_to_each_other_are_both_counted():
+    frames = _clip(20)
+    for k in range(20):
+        frames[k].append(Obs(k, 4, _box(850), _emb("D")))
+        frames[k].append(Obs(k, 5, _box(870), _mix("D", "E", 0.7)))  # dressed alike and overlapping all the time
+    mapping, info = resolve_identities(frames, fps_eff=7.0, frame_w=W, frame_h=H)
+    assert info["ids"] == 5 and len(mapping) == 100
+
+
+def test_slow_crossing_where_boxes_show_both_people_is_put_right():
+    frames = _clip(24)
+    blend = {9: 0.8, 10: 0.65, 11: 0.5, 12: 0.5, 13: 0.35, 14: 0.2}
+    for k in range(24):  # tracker 4 starts on D and ends on E, tracker 5 the other way round, without a sudden change
+        share = 1.0 if k < 9 else blend.get(k, 0.0)
+        frames[k].append(Obs(k, 4, _box(850), _mix("D", "E", share)))
+        frames[k].append(Obs(k, 5, _box(890), _mix("E", "D", share)))
+    mapping, info = resolve_identities(frames, fps_eff=7.0, frame_w=W, frame_h=H)
+    assert info["ids"] == 5
+    assert mapping[(0, 4)] == mapping[(23, 5)] and mapping[(0, 5)] == mapping[(23, 4)]
+
+
+def test_leaving_at_one_edge_and_a_lookalike_at_another_edge_are_two_people():
+    frames = _clip(24)
+    for k in range(8):
+        frames[k].append(Obs(k, 4, _box(900 + 10 * k), _emb("D")))
+    for k in range(14, 24):  # passes the normal bar for a comeback, but nothing about the place supports it
+        frames[k].append(Obs(k, 5, _box(30 + 10 * (k - 14)), _mix("D", "E", 0.62)))
+    mapping, _ = resolve_identities(frames, fps_eff=2.0, frame_w=W, frame_h=H)
+    assert mapping[(0, 4)] != mapping[(20, 5)]
+
+
 def test_dropped_boxes_are_left_out_of_every_count(tmp_path):
     import cv2
 
