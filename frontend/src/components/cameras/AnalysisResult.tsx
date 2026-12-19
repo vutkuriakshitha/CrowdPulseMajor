@@ -44,7 +44,7 @@ export function AnalysisResult({ result: lastResult }: { result: AnalysisData })
                   <div key={code} className="rounded-lg border border-line bg-soft/60 p-3">
                     <div className="flex items-center justify-between gap-1 text-xs text-mist">
                       Zone {code}
-                      {risk && <BandBadge band={band}>{risk.dcrs?.toFixed(0)}</BandBadge>}
+                      {risk && <BandBadge band={band}>{risk.dcrs?.toFixed(1)}</BandBadge>}
                     </div>
                     <div className="mt-1 font-display text-2xl font-semibold text-ink">{risk?.count ?? z.latest_count}</div>
                     <div className="text-xs text-mist">people, {(risk?.density ?? z.density)?.toFixed(2)}/m²</div>

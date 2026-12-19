@@ -28,7 +28,7 @@ export function SituationBoard({ zones, openAlerts, loading }: { zones: TwinZone
           <p>
             {noData
               ? "Upload a clip to start scoring the venue."
-              : `Highest score is ${worst.risk.dcrs.toFixed(0)} in zone ${worst.zone.code}. ${
+              : `Highest score is ${worst.risk.dcrs.toFixed(1)} in zone ${worst.zone.code}. ${
                   openAlerts ? `${openAlerts} alert${openAlerts > 1 ? "s" : ""} waiting for a decision.` : "No alerts waiting."
                 }`}
           </p>

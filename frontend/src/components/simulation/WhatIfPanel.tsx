@@ -201,7 +201,7 @@ export function WhatIfPanel({ exits, zoneCodes }: Props) {
                       </span>
                       <span className="flex shrink-0 items-center gap-2 text-xs text-mist">
                         zone {o.zone}
-                        <BandBadge band={o.band as keyof typeof BAND_BG}>{o.peak.toFixed(0)}</BandBadge>
+                        <BandBadge band={o.band as keyof typeof BAND_BG}>{o.peak.toFixed(1)}</BandBadge>
                       </span>
                     </li>
                   ))}
@@ -221,8 +221,8 @@ export function WhatIfPanel({ exits, zoneCodes }: Props) {
                         <span className="h-2 flex-1 overflow-hidden rounded-full bg-line">
                           <span className={`block h-full rounded-full ${BAND_BG[band]}`} style={{ width: `${Math.min(100, z.dcrs)}%` }} />
                         </span>
-                        <span className="w-8 text-right text-xs text-mist">{z.before?.toFixed(0)} →</span>
-                        <BandBadge band={band}>{z.dcrs?.toFixed(0)}</BandBadge>
+                        <span className="w-12 text-right text-xs text-mist">{z.before?.toFixed(1)} →</span>
+                        <BandBadge band={band}>{z.dcrs?.toFixed(1)}</BandBadge>
                       </div>
                     );
                   })}

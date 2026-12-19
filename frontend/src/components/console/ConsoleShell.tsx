@@ -279,7 +279,7 @@ function Notifications() {
                     </span>
                     <span className="min-w-0 text-sm text-ink">
                       <span className="block truncate">{a.actions?.[0]?.title || "Review zone"}</span>
-                      <span className="text-xs text-mist">Score {a.dcrs?.toFixed(0)}</span>
+                      <span className="text-xs text-mist">Score {a.dcrs?.toFixed(1)}</span>
                     </span>
                   </Link>
                 </li>

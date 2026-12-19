@@ -48,7 +48,7 @@ export function RiskCards({
           return (
             <details key={z.zone.id} className="group rounded-lg border border-line bg-soft/60" open={i === 0}>
               <summary className="flex cursor-pointer list-none items-center gap-3 p-3">
-                <BandBadge band={band}>{band === "unmonitored" ? "—" : dcrs.toFixed(0)}</BandBadge>
+                <BandBadge band={band}>{band === "unmonitored" ? "—" : dcrs.toFixed(1)}</BandBadge>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-ink">
                     {z.zone.code} · {z.zone.name}

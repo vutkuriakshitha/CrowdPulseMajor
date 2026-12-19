@@ -54,7 +54,7 @@ export function ZoneDetailPanel({ zone }: { zone: TwinZoneCard | null }) {
     >
       <div className="flex items-baseline gap-2">
         <span className={`font-display text-5xl font-bold leading-none ${BAND_TEXT[band] || "text-ink"}`}>
-          {band === "unmonitored" ? "—" : num(zone.risk?.dcrs).toFixed(0)}
+          {band === "unmonitored" ? "—" : num(zone.risk?.dcrs).toFixed(1)}
         </span>
         <span className="text-sm text-mist">{band === "unmonitored" ? "not analysed yet" : "risk score out of 100"}</span>
       </div>

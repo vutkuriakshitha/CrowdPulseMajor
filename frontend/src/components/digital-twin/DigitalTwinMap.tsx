@@ -85,7 +85,7 @@ export function DigitalTwinMap({
               role={onSelect ? "button" : undefined}
               tabIndex={onSelect ? 0 : undefined}
               aria-pressed={onSelect ? isSel : undefined}
-              aria-label={`Zone ${z.zone.code}, risk ${z.risk.dcrs?.toFixed(0)}`}
+              aria-label={`Zone ${z.zone.code}, risk ${z.risk.dcrs?.toFixed(1)}`}
             >
               <polygon
                 points={poly}
@@ -107,7 +107,7 @@ export function DigitalTwinMap({
                 fontWeight={700}
                 className="twin-score font-display"
               >
-                {band === "unmonitored" ? "—" : z.risk.dcrs?.toFixed(0)}
+                {band === "unmonitored" ? "—" : z.risk.dcrs?.toFixed(1)}
               </text>
               <text x={x} y={y + 40} textAnchor="middle" fill="rgb(var(--c-mist))" fontSize={15} className="twin-detail">
                 {band === "unmonitored" ? "No data" : `${z.metrics?.count ?? 0} people, ${(z.metrics?.density ?? 0).toFixed(2)}/m²`}
