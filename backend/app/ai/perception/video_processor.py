@@ -79,15 +79,30 @@ def _draw_detections(
         x2, y2 = min(w - 1, x2), min(h - 1, y2)
         color = (0, 180, 80)
         cv2.rectangle(out, (x1, y1), (x2, y2), color, 2)
+    # labels last, so a neighbour's box never covers somebody's ID, and moved up where two would overlap
+    placed: list[tuple[int, int, int, int]] = []
+    for t in sorted(active, key=lambda t: -t.bbox[1]):
+        x1, y1, x2, y2 = [int(v) for v in t.bbox]
+        x1, y1 = max(0, x1), max(0, y1)
         label = f"#{t.track_id}"
         conf = f"{t.confidence:.2f}"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-        ty = max(0, y1 - 8)
+        ty = max(36 + th + 8, y1 - 8)  # stay below the banner
+        x1 = min(x1, w - tw - 8)
+        for _ in range(4):
+            hit = [p for p in placed if x1 < p[2] and x1 + tw + 8 > p[0] and ty - th - 6 < p[3] and ty + 2 > p[1]]
+            if not hit:
+                break
+            up = min(p[1] for p in hit) - 4
+            if up - th - 6 < 36:
+                break
+            ty = up
+        placed.append((x1, ty - th - 6, x1 + tw + 8, ty + 2))
         cv2.rectangle(out, (x1, ty - th - 6), (x1 + tw + 8, ty + 2), color, -1)
         cv2.putText(out, label, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-        cv2.putText(out, conf, (x1, min(h - 4, y2 + 16)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+        cv2.putText(out, conf, (max(0, int(t.bbox[0])), min(h - 4, y2 + 16)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
 
-    banner = f"CrowdPulse  |  People in frame: {frame_count}  |  Unique IDs: {unique_so_far}"
+    banner = f"CrowdPulse  |  People in frame: {frame_count}  |  Unique people: {unique_so_far}"
     cv2.rectangle(out, (0, 0), (w, 36), (20, 40, 70), -1)
     cv2.putText(out, banner, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
     return out
@@ -308,6 +323,27 @@ def _draw_density(frame: np.ndarray, den: np.ndarray, total: float, zone_counts:
     return out
 
 
+QUICK_SIDE = 960  # size of the quick crowd count; about 20x less work than the full one
+
+
+def _detector_sees_everyone(frames: list[np.ndarray], counter) -> bool:
+    """Quick check that individual people can be told apart, so the slow full crowd count is not needed.
+
+    True when, in every probe frame, the person detector finds most of the people that a small-size crowd count
+    finds. When they disagree (dense, distant or top-down crowds) the full count decides, as before."""
+    seen = []
+    for f in frames:
+        people = len(get_person_detector().detect(f))
+        if people < 3:
+            return False
+        quick, _ = counter._estimate_at(f, QUICK_SIDE)
+        seen.append((people, int(round(quick))))
+        if quick >= settings.density_switch_count or people < 0.6 * quick:
+            return False
+    logger.info("pipeline.mode quick check (detected, crowd estimate)=%s -> detect", seen)
+    return bool(seen)
+
+
 def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int, height: int, clip=None):
     """Return (use_density, counter). 'auto' probes a few frames and switches when the crowd is dense."""
     mode = (mode or "auto").lower()
@@ -321,7 +357,6 @@ def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int,
     if mode == "density":
         return True, counter
     # auto: probe at 25%, 50%, 75% of the clip
-    estimates: list[float] = []
     frames: list[np.ndarray] = []
     for frac in (0.25, 0.5, 0.75):
         if total > 0:
@@ -329,13 +364,16 @@ def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int,
         ok, f = cap.read()
         if not ok or f is None:
             continue
-        small = _maybe_downscale(f)
-        n, _ = counter.estimate(small, clip)
-        estimates.append(n)
-        frames.append(small)
+        frames.append(_maybe_downscale(f))
         if total <= 0:
             break
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+    try:
+        if _detector_sees_everyone(frames, counter):
+            return False, None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("pipeline.mode quick check failed (%s); using the full one", exc)
+    estimates = [counter.estimate(f, clip)[0] for f in frames]
     if not estimates:
         return False, None
     est = float(np.median(estimates))
