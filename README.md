@@ -63,6 +63,8 @@ uvicorn app.main:app --reload --port 8000
 
 **Windows PowerShell:** activate the environment with `.\.venv\Scripts\Activate.ps1` instead.
 
+The first start downloads the YOLO and person ReID model files once (about 15 MB), so it needs internet the first time.
+
 The backend creates its local data directory automatically. Optional settings can go in `backend/.env`; see [`.env.example`](.env.example).
 
 ### 2. Start the frontend
@@ -78,6 +80,15 @@ NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
 **Windows PowerShell:** run `$env:NEXT_PUBLIC_API_URL = "http://localhost:8000"` before `npm run dev`.
 
 The dashboard runs at `http://localhost:3000`; the sign-in page is at `http://localhost:3000/login`.
+
+### Panel demo (Windows)
+
+1. Double-click `start_backend.bat`, then `start_frontend.bat`. Keep both windows open.
+2. Wait for `Application startup complete` in the backend window, then open http://localhost:3000 and sign in.
+3. **Video Upload** → choose a real crowd clip → process it. A 12-second clip takes about 2–3 minutes on a laptop CPU, so do this before the panel starts.
+4. Walk through Detection Proof → Live Digital Twin → Risk & Decisions → What-If Simulation → Incident Reports.
+
+`start_backend.bat` sets `COUNT_MODE=detect`, so every person always gets a numbered box. Use a real video: the generated sample clips in `data/uploads/samples` are drawn shapes that YOLO does not see as people. Alerts and recommended actions only appear when a zone reaches a risk score of 60 or more, which needs a busy clip. Viva answers are in [`docs/VIVA_QA.md`](docs/VIVA_QA.md).
 
 ### Demo accounts
 
