@@ -10,7 +10,7 @@ from app.api.v1.router import api_router
 from app.api.websockets.twin import twin_ws_router
 from app.core.config import settings
 from app.core.logging import setup_logging
-from app.infrastructure.persistence.database import SessionLocal, init_db
+from app.infrastructure.persistence.database import SessionLocal, fail_interrupted_runs, init_db
 from app.infrastructure.persistence.seed import get_demo_venue
 from app.infrastructure.persistence.repository import venue_to_dict
 from app.infrastructure.persistence.twin_store import twin_store
@@ -22,12 +22,23 @@ logger = logging.getLogger(__name__)
 async def lifespan(_: FastAPI):
     setup_logging()
     await init_db()
+    interrupted = await fail_interrupted_runs()
+    if interrupted:
+        logger.info("Marked %s interrupted video analysis run(s) as failed", interrupted)
     # Sync runtime twin cache from DB (single source of truth for venue topology)
     async with SessionLocal() as session:
         venue = await get_demo_venue(session)
         if venue:
             twin_store.load_venue(venue_to_dict(venue, include_cameras=True))
             logger.info("Twin store synced from database (%s zones)", len(venue.zones))
+    try:
+        from app.application.use_cases.restore_twin import restore_latest_run_to_twin
+
+        restored = await restore_latest_run_to_twin()
+        if restored:
+            logger.info("Restored the last analysed video's scores for %s zone(s)", restored)
+    except Exception as exc:  # noqa: BLE001 - never block startup on this
+        logger.warning("Could not restore the last analysis (%s); zones start with no data", exc)
 
     # Day 21 — warm detector + GB recommender so first demo click is fast
     if settings.warm_models_on_startup:

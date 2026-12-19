@@ -103,7 +103,7 @@ class WhatIfSimulator:
         if not scenario.hold_ingress:
             responses.append(("Hold new entries", {"hold"}))
         if closed:
-            responses.append((f"Open a backup exit in place of {closed}", {"backup"}))
+            responses.append((f"Keep {closed} open", {"backup"}))
         if dst:
             responses.append((f"Move 1 in 4 people from zone {worst} to zone {zone_meta[dst]['code']}", {"move"}))
         if len(responses) > 1:

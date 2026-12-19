@@ -52,9 +52,10 @@ class ZoneGraphForecaster:
         for minute in range(1, max(horizons_min) + 1):
             nxt: Dict[str, float] = {}
             for z, d in dens.items():
-                neighbors = self.adjacency.get(z, [])
+                # only neighbours that have data; a zone with no camera data must not turn this into NaN
+                neighbors = [n for n in self.adjacency.get(z, []) if n in dens]
                 if neighbors:
-                    neigh_mean = float(np.mean([dens[n] for n in neighbors if n in dens]))
+                    neigh_mean = float(np.mean([dens[n] for n in neighbors]))
                 else:
                     neigh_mean = d
                 # gated temporal update

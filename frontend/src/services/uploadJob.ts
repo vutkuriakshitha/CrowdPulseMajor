@@ -49,6 +49,11 @@ export function patchJob(p: Partial<UploadJobState>) {
   emit();
 }
 
+/** Clear the error, but only if it is still this one (so a newer, different error stays on screen). */
+export function clearJobError(message: string) {
+  if (state.error === message) patchJob({ error: null });
+}
+
 /** Call when a job ends (done or failed). */
 export function finishJob() {
   state = { ...state, busy: false, phase: "idle", unseen: viewers === 0 };

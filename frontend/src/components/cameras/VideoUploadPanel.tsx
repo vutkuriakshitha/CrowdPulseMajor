@@ -1,7 +1,7 @@
 "use client";
 
 import { AnalysisResult } from "@/components/cameras/AnalysisResult";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   DetectionResult,
@@ -15,7 +15,7 @@ import {
 } from "@/services/api";
 import { Empty, Section } from "@/components/console/ui";
 import { Icon } from "@/components/console/icons";
-import { announceDone, announceFailed, finishJob, patchJob, registerViewer, refreshNotifyPermission, useUploadJob } from "@/services/uploadJob";
+import { announceDone, announceFailed, clearJobError, finishJob, patchJob, registerViewer, refreshNotifyPermission, useUploadJob } from "@/services/uploadJob";
 
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 
@@ -56,13 +56,23 @@ export function VideoUploadPanel({
   const areaNum = Number(visibleArea);
   const visibleAreaM2 = Number.isFinite(areaNum) && areaNum > 0 ? areaNum : undefined;
 
+  // The error the background refresh put on screen, so it can be taken away once the API answers again
+  // (for example after the laptop wakes from sleep).
+  const refreshError = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     try {
       const [rows, det] = await Promise.all([fetchVideos(), fetchDetectorStatus()]);
       setVideos(rows);
       setEngine(`${det.backend}/${det.engine}`);
+      if (refreshError.current) {
+        clearJobError(refreshError.current);
+        refreshError.current = null;
+      }
     } catch (e) {
-      if (e instanceof ApiError) setError(e.message);
+      if (e instanceof ApiError) {
+        refreshError.current = e.message;
+        setError(e.message);
+      }
     }
   }, []);
 
@@ -72,7 +82,11 @@ export function VideoUploadPanel({
   useEffect(() => {
     refresh();
     const id = setInterval(refresh, 8000);
-    return () => clearInterval(id);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", refresh);
+    };
   }, [refresh]);
 
   useEffect(() => {

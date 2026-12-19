@@ -241,7 +241,7 @@ export function WhatIfPanel({ exits, zoneCodes }: Props) {
                   ))}
                 </ul>
                 {(result.recommended_actions || []).some((a) => a.title === NO_EXIT) && (
-                  <p className="mt-2 text-xs text-mist">Note: no nearby exit with data was found, so no exit is suggested.</p>
+                  <p className="mt-2 text-xs text-mist">The model also considered opening another exit, but no neighbouring zone with camera data has a free exit, so none is named.</p>
                 )}
               </div>
             )}
