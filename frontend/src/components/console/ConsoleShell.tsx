@@ -227,7 +227,7 @@ function RiskRing() {
   const none = !snap || snap.zones.every((z) => z.risk.band === "unmonitored");
   const c = 2 * Math.PI * 26;
   return (
-    <Link href="/risk" className="risk-ring" title={none ? "No live scores" : `Highest risk: zone ${peakZone}`}>
+    <Link href="/risk" className="risk-ring" title={none ? "No live scores" : `Highest risk: zone ${peakZone}, score ${maxRisk.toFixed(1)}`}>
       <svg viewBox="0 0 64 64" className={clsx("-rotate-90", none ? "text-mist" : BAND_TEXT[bandOfScore(maxRisk)])} aria-hidden>
         <circle cx="32" cy="32" r="26" fill="none" stroke="rgb(var(--c-line))" strokeWidth="7" />
         {!none && <circle cx="32" cy="32" r="26" fill="none" stroke="currentColor" strokeWidth="7" strokeLinecap="round" strokeDasharray={`${(Math.min(100, maxRisk) / 100) * c} ${c}`} />}
@@ -385,7 +385,10 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               <h1 className="page-title truncate">
                 {pathname === "/" ? `${greeting()}, ${user.full_name.split(" ")[0]}` : found?.item.title || "CrowdPulse"}
               </h1>
-              <p className="hidden truncate text-sm text-mist lg:block">
+              <p
+                className="hidden truncate text-sm text-mist lg:block"
+                title={pathname === "/" ? [venue?.name, venue?.location].filter(Boolean).join(", ") : found?.item.description}
+              >
                 {pathname === "/" ? [venue?.name, venue?.location].filter(Boolean).join(", ") : found?.item.description}
               </p>
             </div>
