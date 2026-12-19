@@ -90,6 +90,16 @@ The dashboard runs at `http://localhost:3000`; the sign-in page is at `http://lo
 
 `start_backend.bat` sets `COUNT_MODE=detect`, so every person always gets a numbered box. Use a real video: the generated sample clips in `data/uploads/samples` are drawn shapes that YOLO does not see as people. Alerts and recommended actions only appear when a zone reaches a risk score of 60 or more, which needs a busy clip. Viva answers are in [`docs/VIVA_QA.md`](docs/VIVA_QA.md).
 
+### Tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+The tests use a temporary database, so they never touch your real data.
+
 ### Demo accounts
 
 The backend seeds these accounts for local walkthroughs:
