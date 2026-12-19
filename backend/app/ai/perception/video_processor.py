@@ -291,10 +291,11 @@ def _flow_stats(gray_a: np.ndarray, gray_b: np.ndarray, den_small: np.ndarray, l
         if wm.sum() <= 1e-9:
             return sp, 0.0, tot
         a = ang[mask][moving]
-        R = float(np.hypot((np.cos(a) * wm).sum(), (np.sin(a) * wm).sum()) / wm.sum())
-        # random jitter in a motionless crowd has random directions; only call it 'opposing flow'
-        # when the crowd is actually moving (speed above ~0.3 m/s)
-        return sp, float(np.clip(1.0 - R, 0.0, 1.0)) * float(np.clip(sp / 0.3, 0.0, 1.0)), tot
+        r1 = float(np.hypot((np.cos(a) * wm).sum(), (np.sin(a) * wm).sum()) / wm.sum())
+        r2 = float(np.hypot((np.cos(2 * a) * wm).sum(), (np.sin(2 * a) * wm).sum()) / wm.sum())
+        # two streams against each other cancel in r1 but share an axis in r2; random jitter gives neither.
+        # Only call it 'opposing flow' when the crowd is actually moving (speed above ~0.3 m/s)
+        return sp, float(np.clip(r2 - r1, 0.0, 1.0)) * float(np.clip(sp / 0.3, 0.0, 1.0)), tot
 
     overall = agg(np.ones_like(w, dtype=bool))
     per_zone = [agg(label_small == i) for i in range(n_zones)]
@@ -734,15 +735,18 @@ def process_video_file(
                     y=foot[1],
                     time_sec=t_sec,
                     confidence=t.confidence,
+                    height_px=float(t.bbox[3] - t.bbox[1]),
                 )
             )
             prev = prev_centroids.get(t.track_id)
             if prev:
                 dt = max(t_sec - prev[2], 1e-3)
                 dist = float(np.hypot(foot[0] - prev[0], foot[1] - prev[1]))
-                speed = (dist / 25.0) / dt
+                ppm = max(float(t.bbox[3] - t.bbox[1]) / 1.7, 1.0)  # a person is about 1.7 m tall
+                speed = min((dist / ppm) / dt, 3.5)
                 frame_speeds.append(speed)
-                frame_headings.append(float(np.arctan2(foot[1] - prev[1], foot[0] - prev[0])))
+                if speed >= 0.3:  # standing people only jitter
+                    frame_headings.append(float(np.arctan2(foot[1] - prev[1], foot[0] - prev[0])))
             prev_centroids[t.track_id] = (foot[0], foot[1], t_sec)
 
         for code in zone_series:
@@ -753,10 +757,12 @@ def process_video_file(
         avg_conf = float(np.mean(confs)) if confs else 0.0
         mean_speed = float(np.mean(frame_speeds)) if frame_speeds else 0.0
         opposing = 0.0
-        if len(frame_headings) >= 2:
+        if len(frame_headings) >= 4:
+            # two streams against each other: they cancel in R1 but share an axis in R2 (see analytics.py)
             arr = np.asarray(frame_headings)
-            R = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
-            opposing = float(np.clip(1.0 - R, 0.0, 1.0))
+            r1 = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
+            r2 = float(np.hypot(np.mean(np.cos(2 * arr)), np.mean(np.sin(2 * arr))))
+            opposing = float(np.clip(r2 - r1, 0.0, 1.0))
 
         timeline.append(
             TimelinePoint(
@@ -1025,7 +1031,7 @@ def process_video_file(
                 "mean_speed": round(msp, 3),
                 "opposing_flow": round(opp, 3),
                 "congestion_index": round(float(np.clip((dens / 4.0) * (1.0 - min(msp / 1.2, 1.0)), 0.0, 1.0)), 3),
-                "abnormal_motion": round(float(np.clip(np.std(sp_l) / 1.0, 0.0, 1.0)) if len(sp_l) >= 2 else 0.0, 3),
+                "abnormal_motion": round(float(np.clip(2.0 * np.mean(np.asarray(sp_l) >= 2.5), 0.0, 1.0)) if len(sp_l) >= 4 else 0.0, 3),
                 "group_cohesion": 0.0,
                 "exit_pressure": round(float(np.clip(dens / 3.0 + opp * 0.5, 0.0, 2.0)), 3),
                 "avg_confidence": 0.0,

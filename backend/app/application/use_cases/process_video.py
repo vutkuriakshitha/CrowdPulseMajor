@@ -90,7 +90,8 @@ class ProcessVideoUseCase:
             mean_speed = float(summary.get("mean_speed") or 0.0)
             opposing = float(summary.get("opposing_flow") or 0.0)
             congestion = float(summary.get("congestion_index") or 0.0)
-            # Recompute pressure proxies with FOV density so DCRS can escalate on dense clips
+            # Recompute pressure proxies with FOV density so DCRS can escalate on dense clips.
+            # Abnormal motion is only what the tracks show (running); it is not made up from the head count.
             abnormal = float(summary.get("abnormal_motion") or 0.0)
             if density_mode:
                 # Density counting cannot see individuals, so do not invent signals from the head
@@ -103,8 +104,6 @@ class ProcessVideoUseCase:
                     mean_speed = 1.2
             else:
                 exit_pressure = min(2.0, density / 3.0 + opposing * 0.5 + congestion * 0.4)
-                if peak >= 4 and abnormal < 0.2:
-                    abnormal = min(1.0, 0.15 + peak * 0.04)
             twin_store.metrics[zid] = ZoneMetrics(
                 zone_id=UUID(zid),
                 timestamp=now,

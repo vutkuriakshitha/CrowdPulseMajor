@@ -92,12 +92,12 @@ export default function DetectionPage() {
           {err && <p className="mt-3 text-xs text-signal-orange">{err}</p>}
         </Section>
 
-        <Section title="Zone-wise detection" hint="Counts per zone across the clip" className="xl:col-span-8" flush>
+        <Section title="Zone-wise detection" hint="People per zone: at the end of the clip, at its peak and on average" className="xl:col-span-8" flush>
           {Object.keys(zs).length ? (
             <div className="overflow-x-auto">
               <table className="data-table">
                 <thead>
-                  <tr><th>Zone</th><th className="text-right">Latest</th><th className="text-right">Peak</th><th className="text-right">Avg</th><th className="text-right">Density</th><th>Risk</th></tr>
+                  <tr><th>Zone</th><th className="text-right">Latest</th><th className="text-right">Peak</th><th className="text-right">Avg</th><th className="text-right" title="People at the busiest moment per m² of the camera view; the same value the risk score and the twin use">Density /m²</th><th>Risk</th></tr>
                 </thead>
                 <tbody>
                   {Object.entries(zs).map(([code, z]) => {
@@ -108,7 +108,7 @@ export default function DetectionPage() {
                         <td className="text-right font-mono">{z.latest_count}</td>
                         <td className="text-right font-mono">{z.max_count}</td>
                         <td className="text-right font-mono">{z.avg_count?.toFixed(0)}</td>
-                        <td className="text-right font-mono">{z.density?.toFixed(2)}</td>
+                        <td className="text-right font-mono">{(r?.metrics?.density ?? z.density)?.toFixed(2)}</td>
                         <td>{r ? <BandBadge band={r.risk.band}>{r.risk.dcrs?.toFixed(0)}</BandBadge> : <span className="text-mist">—</span>}</td>
                       </tr>
                     );

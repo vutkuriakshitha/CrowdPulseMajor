@@ -156,10 +156,12 @@ def process_tagged_video_sync(
 
     mean_speed = float(np.mean(frame_speeds)) if frame_speeds else 1.0
     opposing = 0.0
-    if len(frame_headings) >= 2:
+    if len(frame_headings) >= 4:
+        # two streams against each other cancel in r1 but share an axis in r2 (see perception/analytics.py)
         arr = np.asarray(frame_headings)
-        R = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
-        opposing = float(np.clip(1.0 - R, 0.0, 1.0))
+        r1 = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
+        r2 = float(np.hypot(np.mean(np.cos(2 * arr)), np.mean(np.sin(2 * arr))))
+        opposing = float(np.clip(r2 - r1, 0.0, 1.0))
 
     congestion = min(1.5, density / 2.5)
 
