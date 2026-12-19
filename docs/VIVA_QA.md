@@ -55,9 +55,9 @@ an alert; 80 and above is critical.
 In `auto` mode CrowdPulse switches to a density-map model (DM-Count) and shows a heatmap with zone
 counts instead of individual IDs. For the panel we run `COUNT_MODE=detect` so IDs are always shown.
 
-**Why do zones show "no data" at first?**
+**Why do zones show "no data" on a fresh install?**
 Zones are only scored from real detections. Nothing is pre-filled, so every number on screen comes
-from a processed video.
+from a processed video. After a restart, the backend reloads the last analysed video's zone scores.
 
 **Does it need a GPU?**
 No. Everything runs on CPU. A 12-second 4K clip with about 40 people takes roughly 2–3 minutes on the
