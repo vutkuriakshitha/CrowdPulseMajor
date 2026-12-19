@@ -560,7 +560,8 @@ def _render_with_ids(path: Path, stride: int, draw_log: list, mapping: dict, sin
                 idx += 1
                 continue
             frame = _maybe_downscale(fr)
-            k, boxes, count = draw_log[j]
+            k, _idx, boxes = draw_log[j]
+            count = len(boxes)
             shown = [
                 Track(track_id=mapping[(k, tid)], bbox=bb, confidence=cf,
                       centroid=((bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0))
@@ -708,8 +709,78 @@ def process_video_file(
         except Exception as exc:  # noqa: BLE001
             logger.warning("appearance fingerprints unavailable (%s); IDs use position only", exc)
     id_frames: list[list[Obs]] = []  # what was seen in each processed frame, for the final numbering
-    draw_log: list[tuple[int, list, int]] = []  # boxes to draw once the final numbers are known
+    draw_log: list[tuple[int, int, list]] = []  # (processed frame, video frame, boxes), used once the IDs are final
     sample_box_k = 0
+
+    def record_frame(k: int, idx: int, active: list[Track]) -> None:
+        """Add one processed frame's people to the counts, zones, speeds and timeline."""
+        nonlocal sample_boxes, sample_box_k
+        t_sec = idx / fps if fps > 0 else float(idx)
+        frame_speeds: list[float] = []
+        frame_headings: list[float] = []
+
+        zone_counts: dict[str, int] = {z.code: 0 for z in zone_defs}
+        for t in active:
+            foot = ((t.bbox[0] + t.bbox[2]) / 2.0, t.bbox[3])
+            z = assigner.assign(foot) if assigner else None
+            zc = z.code if z else None
+            if zc:
+                zone_counts[zc] = zone_counts.get(zc, 0) + 1
+            samples.append(
+                TrackSample(
+                    track_id=t.track_id,
+                    zone_code=zc,
+                    x=foot[0],
+                    y=foot[1],
+                    time_sec=t_sec,
+                    confidence=t.confidence,
+                )
+            )
+            prev = prev_centroids.get(t.track_id)
+            if prev:
+                dt = max(t_sec - prev[2], 1e-3)
+                dist = float(np.hypot(foot[0] - prev[0], foot[1] - prev[1]))
+                speed = (dist / 25.0) / dt
+                frame_speeds.append(speed)
+                frame_headings.append(float(np.arctan2(foot[1] - prev[1], foot[0] - prev[0])))
+            prev_centroids[t.track_id] = (foot[0], foot[1], t_sec)
+
+        for code in zone_series:
+            zone_series[code].append(int(zone_counts.get(code, 0)))
+
+        count = len(active)
+        confs = [t.confidence for t in active]
+        avg_conf = float(np.mean(confs)) if confs else 0.0
+        mean_speed = float(np.mean(frame_speeds)) if frame_speeds else 0.0
+        opposing = 0.0
+        if len(frame_headings) >= 2:
+            arr = np.asarray(frame_headings)
+            R = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
+            opposing = float(np.clip(1.0 - R, 0.0, 1.0))
+
+        timeline.append(
+            TimelinePoint(
+                frame_index=idx,
+                time_sec=round(t_sec, 3),
+                count=count,
+                avg_confidence=round(avg_conf, 3),
+                zone_counts=zone_counts,
+                active_tracks=count,
+                mean_speed=round(mean_speed, 3),
+                opposing_flow=round(opposing, 3),
+            )
+        )
+        counts.append(count)
+        if not sample_boxes and active:
+            sample_box_k = k
+            sample_boxes = [
+                {
+                    "track_id": t.track_id,
+                    "bbox": t.bbox,
+                    "confidence": round(t.confidence, 3),
+                }
+                for t in active[:12]
+            ]
 
     while processed < max_frames:
         with sw.lap("reading video"):
@@ -814,79 +885,15 @@ def process_video_file(
                         embedder = None
                 id_frames.append([
                     Obs(processed, t.track_id, tuple(float(v) for v in t.bbox),
-                        (embs[i] if (embs is not None and float(np.abs(embs[i]).sum()) > 0) else None))
+                        (embs[i] if (embs is not None and float(np.abs(embs[i]).sum()) > 0) else None),
+                        float(t.confidence))
                     for i, t in enumerate(active)
                 ])
-                draw_log.append((processed, [(t.track_id, [float(v) for v in t.bbox], float(t.confidence)) for t in active], len(active)))
-
-        t_sec = idx / fps if fps > 0 else float(idx)
-        frame_speeds: list[float] = []
-        frame_headings: list[float] = []
-
-        zone_counts: dict[str, int] = {z.code: 0 for z in zone_defs}
-        for t in active:
-            foot = ((t.bbox[0] + t.bbox[2]) / 2.0, t.bbox[3])
-            z = assigner.assign(foot) if assigner else None
-            zc = z.code if z else None
-            if zc:
-                zone_counts[zc] = zone_counts.get(zc, 0) + 1
-            samples.append(
-                TrackSample(
-                    track_id=t.track_id,
-                    zone_code=zc,
-                    x=foot[0],
-                    y=foot[1],
-                    time_sec=t_sec,
-                    confidence=t.confidence,
-                )
-            )
-            prev = prev_centroids.get(t.track_id)
-            if prev:
-                dt = max(t_sec - prev[2], 1e-3)
-                dist = float(np.hypot(foot[0] - prev[0], foot[1] - prev[1]))
-                speed = (dist / 25.0) / dt
-                frame_speeds.append(speed)
-                frame_headings.append(float(np.arctan2(foot[1] - prev[1], foot[0] - prev[0])))
-            prev_centroids[t.track_id] = (foot[0], foot[1], t_sec)
-
-        for code in zone_series:
-            zone_series[code].append(int(zone_counts.get(code, 0)))
-
-        count = len(active)
-        confs = [t.confidence for t in active]
-        avg_conf = float(np.mean(confs)) if confs else 0.0
-        mean_speed = float(np.mean(frame_speeds)) if frame_speeds else 0.0
-        opposing = 0.0
-        if len(frame_headings) >= 2:
-            arr = np.asarray(frame_headings)
-            R = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
-            opposing = float(np.clip(1.0 - R, 0.0, 1.0))
-
-        timeline.append(
-            TimelinePoint(
-                frame_index=idx,
-                time_sec=round(t_sec, 3),
-                count=count,
-                avg_confidence=round(avg_conf, 3),
-                zone_counts=zone_counts,
-                active_tracks=count,
-                mean_speed=round(mean_speed, 3),
-                opposing_flow=round(opposing, 3),
-            )
-        )
-        counts.append(count)
-        if not sample_boxes and active:
-            sample_box_k = processed
-            sample_boxes = [
-                {
-                    "track_id": t.track_id,
-                    "bbox": t.bbox,
-                    "confidence": round(t.confidence, 3),
-                }
-                for t in active[:12]
-            ]
+                draw_log.append((processed, idx, [(t.track_id, [float(v) for v in t.bbox], float(t.confidence)) for t in active]))
 
         if not id_mode:
+            record_frame(processed, idx, active)
+            count = len(active)
             annotated = _draw_detections(
                 frame,
                 active,
@@ -904,6 +911,7 @@ def process_video_file(
     reader.close()
     cap.release()
     n_final_ids = len(seen_tracks)
+    tracker_name = "centroid-iou"
     if id_mode:
         with sw.lap("person IDs"):
             try:
@@ -916,10 +924,20 @@ def process_video_file(
                     use_appearance=embedder is not None,
                 )
                 logger.info("person IDs: %s (fingerprint=%s)", id_info, embedder.method if embedder else "none")
+                if embedder is not None and not id_info.get("appearance_weak", True):
+                    tracker_name = embedder.method  # "reid-yolo26n", "reid-onnx" or "colour"
             except Exception as exc:  # noqa: BLE001
                 logger.warning("ID clean-up failed (%s); numbering by first appearance", exc)
                 id_map = _simple_numbering(id_frames)
             n_final_ids = len(set(id_map.values()))
+            # boxes whose ID was dropped (not a person) are left out of the drawing and of every count
+            draw_log = [(k, fi, [b for b in boxes if (k, b[0]) in id_map]) for k, fi, boxes in draw_log]
+            for k, fi, boxes in draw_log:
+                record_frame(k, fi, [
+                    Track(track_id=tid, bbox=bb, confidence=cf,
+                          centroid=((bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0))
+                    for tid, bb, cf in boxes
+                ])
             for b in sample_boxes:
                 b["track_id"] = id_map.get((sample_box_k, b["track_id"]), b["track_id"])
         with sw.lap("drawing IDs"):
@@ -1046,7 +1064,7 @@ def process_video_file(
     return VideoDetectionResult(
         engine=dcounter.label if use_density else det.info.name,
         backend="density-map" if use_density else det.info.backend,
-        tracker="optical-flow" if use_density else "centroid-iou",
+        tracker="optical-flow" if use_density else tracker_name,
         fps=round(fps, 3),
         frame_count=total,
         frames_processed=processed,

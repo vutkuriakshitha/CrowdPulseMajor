@@ -7,9 +7,11 @@ once the whole clip has been tracked and fixes the numbering:
 1. cut a track where the person's appearance clearly changes (a swap while crossing),
 2. join pieces that belong to the same person, using appearance, where the person was last seen and
    how long they were gone (never two pieces that share a frame, so one frame never shows an ID twice),
-3. number the people 1, 2, 3 ... in the order they first appear. A number is used once and never again.
+3. drop IDs that are not convincing as a person (see ``_is_person``), so a cat or a cart is not counted,
+4. number the people 1, 2, 3 ... in the order they first appear. A number is used once and never again.
 
-The boxes are not touched, only their numbers, so people counts per frame stay exactly the same.
+A box whose ID was dropped is missing from the returned mapping; the caller leaves it out of the drawing
+and of every count.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ class Obs:
     tid: int  # number from the frame-by-frame tracker
     bbox: tuple[float, float, float, float]
     emb: np.ndarray | None  # unit-length appearance vector, or None when it could not be made
+    conf: float = 1.0  # detector confidence
 
 
 @dataclass
@@ -39,6 +42,9 @@ class _Frag:
     @property
     def k_last(self) -> int:
         return self.obs[-1].k
+
+
+_JOIN_MARGIN = 0.05  # how much better the best match must be than the next one
 
 
 def _foot(b) -> np.ndarray:
@@ -60,9 +66,32 @@ def _touches_border(b, w: int, h: int) -> bool:
     return b[0] <= m or b[2] >= w - m or b[1] <= m or b[3] >= h - m
 
 
+# A real person is detected with fair confidence at least once, or stays in view. Things mistaken for a person
+# (a cat, the handle of a cart) are faint AND flicker. Confidence alone cannot tell them apart: a person at the
+# edge of the picture can score just as low, but is there frame after frame. Shape is a second check only,
+# because a sitting cat is taller than wide too.
+_SURE_CONF = 0.40
+_MIN_FAINT_FRAMES = 3  # in a row
+_MIN_FAINT_HEIGHT_TO_WIDTH = 1.3
+
+
+def _is_person(obs: list[Obs]) -> bool:
+    """Does this final ID look like a person? Only faint IDs (never above _SURE_CONF) can be refused."""
+    if max(o.conf for o in obs) >= _SURE_CONF:
+        return True
+    shape = float(np.median([(o.bbox[3] - o.bbox[1]) / max(1.0, o.bbox[2] - o.bbox[0]) for o in obs]))
+    run = best = 1  # longest stretch of processed frames in a row
+    ks = sorted({o.k for o in obs})
+    for a, b in zip(ks, ks[1:]):
+        run = run + 1 if b == a + 1 else 1
+        best = max(best, run)
+    return best >= _MIN_FAINT_FRAMES and shape >= _MIN_FAINT_HEIGHT_TO_WIDTH
+
+
 def _calibrate(frames: list[list[Obs]], tracks: dict[int, list[Obs]], default_tau: float):
     """Learn from this clip how alike the same person looks (consecutive sightings in one track) and
-    how alike different people look (two boxes in one frame). Returns (tau, tau_split, weak)."""
+    how alike different people look (two boxes in one frame). Returns (tau, tau_far, tau_split, weak):
+    tau to join pieces right next to each other, tau_far (stricter) to give an old ID back after a gap."""
     pos: list[float] = []
     for seq in tracks.values():
         for a, b in zip(seq, seq[1:]):
@@ -77,18 +106,21 @@ def _calibrate(frames: list[list[Obs]], tracks: dict[int, list[Obs]], default_ta
         if len(neg) > 6000:
             break
     if len(pos) < 12 or len(neg) < 12:
-        return default_tau, max(0.3, default_tau - 0.25), False
+        return default_tau, default_tau, max(0.3, default_tau - 0.25), False
     pos_lo = float(np.percentile(pos, 10))
     neg_hi = float(np.percentile(neg, 90))
     sep = pos_lo - neg_hi
     if sep < 0.04:
-        return default_tau, 0.0, True  # people look too alike (uniforms): do not trust appearance
+        return default_tau, default_tau, 0.0, True  # people look too alike (uniforms): do not trust appearance
     # "same person" must beat what different people in this clip score, with a margin. Sightings of the
     # same person a few seconds apart look a bit less alike than consecutive ones, so the bar is
     # well below the consecutive-frame level.
     tau = float(np.clip(neg_hi + 0.3 * sep, 0.30, 0.95))
     tau_split = float(np.clip(neg_hi + 0.15 * sep, 0.25, tau - 0.05))
-    return tau, tau_split, False
+    # Somebody else in similar clothes can pass tau once there are many people to choose from, so a person who
+    # was out of sight must look clearly more like themselves than like a stranger.
+    tau_far = float(np.clip(neg_hi + 0.6 * sep, tau, 0.95))
+    return tau, tau_far, tau_split, False
 
 
 def _split_tracks(tracks: dict[int, list[Obs]], tau_split: float) -> list[list[Obs]]:
@@ -109,6 +141,13 @@ def _split_tracks(tracks: dict[int, list[Obs]], tau_split: float) -> list[list[O
         for s, i in sorted(cuts):
             if all(abs(i - c) >= 3 for c in chosen):
                 chosen.append(i)
+        # Where two people overlap, the first box after a cut can cover both and look like neither. Set such a
+        # box apart, so it does not stop the pieces on either side from being joined to the right person.
+        for c in list(chosen):
+            if c + 2 < len(seq) and c + 1 not in chosen:
+                after = _unit(np.mean([seq[c + 1].emb, seq[c + 2].emb], axis=0)) if seq[c + 2].emb is not None else None
+                if after is not None and float(np.dot(seq[c].emb, after)) < tau_split:
+                    chosen.append(c + 1)
         prev = 0
         for c in sorted(chosen):
             out.append(seq[prev:c])
@@ -127,7 +166,7 @@ def resolve_identities(
     use_appearance: bool = True,
     default_tau: float = 0.85,
 ) -> tuple[dict[tuple[int, int], int], dict]:
-    """Return ({(frame index, tracker number): final ID}, info)."""
+    """Return ({(frame index, tracker number): final ID}, info). Boxes that are not a person have no entry."""
     tracks: dict[int, list[Obs]] = {}
     for fr in frames:
         for o in fr:
@@ -141,7 +180,9 @@ def resolve_identities(
         for seq in tracks.values():
             for o in seq:
                 o.emb = None
-    tau, tau_split, weak = _calibrate(frames, tracks, default_tau) if use_appearance else (default_tau, 0.0, True)
+    tau, tau_far, tau_split, weak = (
+        _calibrate(frames, tracks, default_tau) if use_appearance else (default_tau, default_tau, 0.0, True)
+    )
     pieces = _split_tracks(tracks, tau_split) if (use_appearance and not weak) else [list(s) for s in tracks.values()]
     frags = [_Frag(p, {o.k for o in p}) for p in pieces]
     n_splits = len(frags) - len(tracks)
@@ -167,6 +208,8 @@ def resolve_identities(
         )
 
     cands: list[tuple[float, int, int]] = []
+    sims: dict[tuple[int, int], float] = {}  # every pair that is possible in time and place
+    far: set[tuple[int, int]] = set()
     for xi, fx in enumerate(frags):
         ix = info_f[xi]
         for yi, fy in enumerate(frags):
@@ -184,10 +227,15 @@ def resolve_identities(
             if ix["tail"] is not None and iy["head"] is not None and ix["mean"] is not None and iy["mean"] is not None:
                 sim = 0.5 * (float(np.dot(ix["tail"], iy["head"])) + float(np.dot(ix["mean"], iy["mean"])))
             if use_appearance and not weak and sim is not None:
-                need = tau + min(0.05, 0.005 * (g / max(fps_eff, 0.5)))  # slightly stricter the longer they were gone
+                if not (d <= gate or border_both):
+                    continue
+                sims[(xi, yi)] = sim
                 if g <= 2 and d <= 0.5:
                     need = tau - 0.05  # right where they were a moment ago
-                if sim < need or not (d <= gate or border_both):
+                else:
+                    need = tau_far + min(0.05, 0.005 * (g / max(fps_eff, 0.5)))  # stricter the longer they were gone
+                    far.add((xi, yi))
+                if sim < need:
                     continue
                 cost = 0.5 * min(d / gate, 1.5) + 0.5 * (1.0 - sim)
             else:
@@ -195,6 +243,17 @@ def resolve_identities(
                     continue  # no usable appearance: only trust "same place, right away"
                 cost = 0.5 * min(d / gate, 1.5) + 0.25
             cands.append((cost, xi, yi))
+    # Giving an old ID back must be a clear choice. If someone else fits nearly as well, and was in view at the
+    # same time as the first choice (so they are two different people), it is a guess: use a new ID instead.
+    def is_guess(xi: int, yi: int) -> bool:
+        s = sims[(xi, yi)] - _JOIN_MARGIN
+        return any(
+            v > s and ((b == yi and a != xi and frags[a].frames & frags[xi].frames)
+                       or (a == xi and b != yi and frags[b].frames & frags[yi].frames))
+            for (a, b), v in sims.items()
+        )
+
+    cands = [c for c in cands if (c[1], c[2]) not in far or not is_guess(c[1], c[2])]
     cands.sort()
 
     parent = list(range(len(frags)))
@@ -224,6 +283,10 @@ def resolve_identities(
     chains: dict[int, list[Obs]] = {}
     for fi, f in enumerate(frags):
         chains.setdefault(find(fi), []).extend(f.obs)
+    n_all = len(chains)
+    # a very short clip cannot show that a faint person persists, so nothing is dropped there
+    if len(frames) >= 2 * _MIN_FAINT_FRAMES:
+        chains = {root: obs for root, obs in chains.items() if _is_person(obs)}
     order = []
     for root, obs in chains.items():
         first = min(obs, key=lambda o: (o.k, (o.bbox[0] + o.bbox[2]) / 2.0, o.bbox[1]))
@@ -235,6 +298,6 @@ def resolve_identities(
             mapping[(o.k, o.tid)] = new_id
     info = {
         "ids": len(order), "raw_tracks": len(tracks), "splits": n_splits, "links": n_links,
-        "tau": round(tau, 3), "appearance_weak": weak,
+        "not_people": n_all - len(chains), "tau": round(tau, 3), "tau_far": round(tau_far, 3), "appearance_weak": weak,
     }
     return mapping, info

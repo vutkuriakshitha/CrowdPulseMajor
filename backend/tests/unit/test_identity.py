@@ -97,3 +97,84 @@ def test_works_without_any_fingerprints():
     frames = [[Obs(k, 1, _box(300 + 10 * k), None), Obs(k, 2, _box(700), None)] for k in range(8)]
     mapping, info = resolve_identities(frames, fps_eff=2.0, frame_w=W, frame_h=H, use_appearance=False)
     assert info["ids"] == 2 and mapping[(0, 1)] == 1 and mapping[(0, 2)] == 2
+
+
+def _mix(a, b, share):
+    v = share * BASE[a] + (1 - share) * BASE[b]
+    return (v / np.linalg.norm(v)).astype(np.float32)
+
+
+def _clip(n=20):
+    """Three people who stay in view for the whole clip."""
+    return [[Obs(k, t, _box(x), _emb(p)) for t, p, x in ((1, "A", 200), (2, "B", 450), (3, "C", 700))] for k in range(n)]
+
+
+def test_faint_flickering_thing_is_not_a_person_but_a_faint_steady_person_is():
+    frames = _clip()
+    for k in (4, 5, 9, 13):  # a cat: taller than wide and seen 4 times, but never 3 frames in a row
+        frames[k].append(Obs(k, 8, _box(950, 200, h=80, w=45), _emb("D"), 0.3))
+    for k in (14, 15, 16, 17):  # somebody at the edge: just as faint, but there frame after frame
+        frames[k].append(Obs(k, 9, _box(40), _emb("E"), 0.3))
+    mapping, info = resolve_identities(frames, fps_eff=2.0, frame_w=W, frame_h=H)
+    assert not any(tid == 8 for _k, tid in mapping)
+    assert len({pid for (_k, tid), pid in mapping.items() if tid == 9}) == 1
+    assert sorted(set(mapping.values())) == [1, 2, 3, 4]  # no gap in the numbers
+
+
+def test_somebody_new_does_not_get_the_id_of_somebody_who_left():
+    frames = _clip(24)
+    for k in range(8):
+        frames[k].append(Obs(k, 4, _box(900 + 10 * k), _emb("D")))  # D walks off to the right
+    for k in range(14, 24):
+        frames[k].append(Obs(k, 5, _box(30 + 10 * (k - 14)), _mix("D", "E", 0.35)))  # E is dressed a bit like D
+    mapping, _ = resolve_identities(frames, fps_eff=2.0, frame_w=W, frame_h=H)
+    assert mapping[(0, 4)] != mapping[(20, 5)]
+
+
+def test_no_id_is_handed_back_when_two_people_fit_equally_well():
+    frames = _clip(24)
+    for k in range(8):  # D and E look alike, are in view together, and both leave
+        frames[k].append(Obs(k, 4, _box(900 + 10 * k), _mix("D", "F", 0.6)))
+        frames[k].append(Obs(k, 5, _box(60 - 5 * k), _mix("D", "G", 0.6)))
+    for k in range(12, 24):
+        frames[k].append(Obs(k, 6, _box(30 + 5 * (k - 12)), _emb("D")))  # could be either one
+    mapping, _ = resolve_identities(frames, fps_eff=2.0, frame_w=W, frame_h=H)
+    assert mapping[(20, 6)] not in {mapping[(0, 4)], mapping[(0, 5)]}
+
+
+def test_dropped_boxes_are_left_out_of_every_count(tmp_path):
+    import cv2
+
+    from app.ai.perception.detector import Detection
+    from app.ai.perception.video_processor import process_video_file
+
+    path = tmp_path / "clip.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 5.0, (320, 240))
+    frame = np.full((240, 320, 3), 90, np.uint8)
+    frame[60:180, 40:90] = (30, 30, 200)
+    frame[60:180, 200:250] = (200, 60, 30)
+    for _ in range(12):
+        out.write(frame)
+    out.release()
+
+    class FakeDetector:
+        class info:  # noqa: N801
+            name, backend = "fake", "fake"
+
+        n = -1
+
+        def detect(self, _frame):
+            self.n += 1
+            boxes = [([40, 60, 90, 180], 0.8), ([200, 60, 250, 180], 0.8)]
+            if self.n in (0, 1):
+                boxes.append(([280, 10, 310, 60], 0.3))  # faint, two frames only
+            return [Detection(bbox=b, confidence=c) for b, c in boxes]
+
+    zone = {"id": "z", "code": "A", "name": "A", "area_m2": 100.0,
+            "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]}
+    r = process_video_file(path, detector=FakeDetector(), venue_zones=[zone], static_filter=False, count_mode="detect")
+    assert r.frames_processed == 12
+    assert [p.count for p in r.timeline] == [2] * 12
+    assert r.max_count == 2 and r.unique_tracks == 2
+    assert len(r.sample_boxes) == 2
+    assert all(sum(p.zone_counts.values()) <= 2 for p in r.timeline)
