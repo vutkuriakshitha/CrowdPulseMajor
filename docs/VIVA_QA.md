@@ -35,16 +35,23 @@ Evidence: "After Level A" in `docs/LEVEL_A_25_DAY_PLAN.md`; longer-term research
 ## Likely follow-up questions
 
 **How do person IDs stay stable?**
-Each person gets an ID from movement and appearance (a 512-number ReID fingerprint per person crop).
-Matching is one-to-one (Hungarian algorithm), so two people never share an ID in a frame. When a match
-is doubtful, the track is ended instead of risking a swap, and pieces are joined later by appearance.
-A person who leaves and returns gets their old ID back if they look the same. IDs are never reused.
-Evidence: `backend/app/ai/perception/identity_tracker.py`, `backend/tests/unit/test_identity_tracker.py`.
+Two steps. First, a frame-to-frame tracker follows each box by position and overlap. Then, once the whole
+clip has been analysed, an ID clean-up step looks at every person's appearance: a 512-number fingerprint
+from a trained re-identification model (yolo26n-reid, trained on the MSMT17 dataset; never faces). It cuts
+a track where the appearance suddenly changes (two people swapped while crossing) and joins pieces that
+are the same person (someone who left and came back). A join after a long gap needs a stricter match, and
+is refused when a second person looks nearly as similar. Two pieces seen in the same frame are never
+joined, so one frame never shows an ID twice. IDs are numbered 1, 2, 3... and never reused. Faint,
+flickering, wide boxes (a cat, part of a cart) are not counted as people.
+If the model can't be loaded, a colour fingerprint of head, body and legs is used instead.
+Evidence: `backend/app/ai/perception/identity.py`, `backend/app/ai/perception/reid.py`,
+`backend/tests/unit/test_identity.py`.
 
 **Is the count 100% accurate?**
-No. On an 80-second CCTV test clip with 11 real people, it counted 13 unique people (22 before the ReID
-tracker). The extra IDs came from a person half hidden behind a sign and a person who returned after
-16 seconds looking different. Very small or heavily hidden people can be missed.
+No. On a 12-second street clip with about 40 people (counted by eye), it reported 45 unique people. The
+extra IDs come from a few people who are hidden for a while and look different when they reappear, so
+they get a second ID. With colour matching alone it reported 52. "People in frame" follows the detector,
+so very small or heavily hidden people can be missed.
 
 **How is DCRS calculated?**
 `DCRS = 100 · sigmoid(b + Σ wᵢ · φᵢ)` over eleven factors such as density against safe capacity, speed
@@ -64,5 +71,5 @@ No. Everything runs on CPU. A 12-second 4K clip with about 40 people takes rough
 team laptop, so process the panel clip before the demo and open the finished result.
 
 **What did you test?**
-31 automated backend tests (`cd backend && pytest -q`), a full API rehearsal
+29 automated backend tests (`cd backend && pytest -q`), a full API rehearsal
 (`python scripts/day23_verify.py`), and a frontend type check and production build.
