@@ -375,7 +375,9 @@ def resolve_identities(
                     far.add((xi, yi))
                 if sim < need:
                     continue
-                cost = 0.5 * min(d / gate, 1.5) + 0.5 * (1.0 - sim)
+                # a short gap is surer than a long one: without this term the widening place gate makes a join over a
+                # long gap look as good, and it can skip over a piece of the same person in between
+                cost = 0.5 * min(d / gate, 1.5) + 0.5 * (1.0 - sim) + 0.1 * min(g / max_gap, 1.0)
             else:
                 if g > 2 or d > gate:
                     continue  # no usable appearance: only trust "same place, right away"
@@ -406,6 +408,7 @@ def resolve_identities(
         return a
 
     n_links = 0
+    succ_of: dict[int, int] = {}
     for _cost, xi, yi in cands:
         if has_succ[xi] or has_pred[yi]:
             continue
@@ -416,7 +419,34 @@ def resolve_identities(
         chain_frames[rx] |= chain_frames[ry]
         has_succ[xi] = True
         has_pred[yi] = True
+        succ_of[xi] = yi
         n_links += 1
+
+    # A join can jump over a short piece of the same person (x -> z chosen before x -> y and y -> z). That piece
+    # would then count as an extra person. Put it back in between when it fits both neighbours.
+    n_inserted = 0
+    passed = {(xi, yi): cost for cost, xi, yi in cands}
+    for yi in sorted(range(len(frags)), key=lambda i: -len(frags[i].obs)):
+        if has_pred[yi] or has_succ[yi]:
+            continue
+        best = None
+        for xi, zi in list(succ_of.items()):
+            if (xi, yi) in passed and (yi, zi) in passed:
+                cost = passed[(xi, yi)] + passed[(yi, zi)]
+                if best is None or cost < best[0]:
+                    best = (cost, xi, zi)
+        if best is None:
+            continue
+        _c, xi, zi = best
+        rx, ry = find(xi), find(yi)
+        if rx == ry or chain_frames[rx] & chain_frames[ry]:
+            continue
+        parent[ry] = rx
+        chain_frames[rx] |= chain_frames[ry]
+        succ_of[xi] = yi
+        succ_of[yi] = zi
+        has_pred[yi] = has_succ[yi] = True
+        n_inserted += 1
 
     chains: dict[int, list[Obs]] = {}
     for fi, f in enumerate(frags):
@@ -435,7 +465,7 @@ def resolve_identities(
         for o in chains[root]:
             mapping[(o.k, o.tid)] = new_id
     info = {
-        "ids": len(order), "raw_tracks": len(tracks), "splits": n_splits, "swaps": n_swaps, "links": n_links, "double_boxes": n_double,
+        "ids": len(order), "raw_tracks": len(tracks), "splits": n_splits, "swaps": n_swaps, "links": n_links, "inserted": n_inserted, "double_boxes": n_double,
         "not_people": n_all - len(chains), "tau": round(tau, 3), "tau_far": round(tau_far, 3), "appearance_weak": weak,
     }
     return mapping, info

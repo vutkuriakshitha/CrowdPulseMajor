@@ -247,3 +247,16 @@ def test_dropped_boxes_are_left_out_of_every_count(tmp_path):
     assert r.max_count == 2 and r.unique_tracks == 2
     assert len(r.sample_boxes) == 2
     assert all(sum(p.zone_counts.values()) <= 2 for p in r.timeline)
+
+
+def test_short_piece_in_the_middle_of_a_walk_is_not_a_second_person():
+    # the tracker cuts A's walk into three numbers; the middle piece must not become its own person
+    script = {}
+    for k in range(24):
+        tid = 1 if k < 8 else (2 if k < 11 else 3)
+        script[k] = [(tid, "A", 100 + 25 * k), (4, "B", 300), (5, "C", 700)]
+    mapping, truth, info = _run(script)
+    by_person = _ids_by_person(mapping, truth)
+    assert len(by_person["A"]) == 1, by_person
+    assert info["ids"] == 3
+
