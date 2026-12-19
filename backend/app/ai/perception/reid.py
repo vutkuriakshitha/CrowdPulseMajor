@@ -46,7 +46,9 @@ def _model_path(name: str) -> Path:
 class PersonReID:
     def __init__(self, model_name: str | None = None):
         path = str(_model_path(model_name or settings.reid_model_name))
-        probe = np.zeros((2, 3, _CROP_H, _CROP_W), np.float32)
+        # Warm up with the largest batch embed() will ever send. On Windows, OpenCV's DNN engine crashes the
+        # whole process (cv2.pyd, 0xc0000409) when a later batch is bigger than the first one it ran.
+        probe = np.zeros((_BATCH, 3, _CROP_H, _CROP_W), np.float32)
         try:
             net = cv2.dnn.readNetFromONNX(path)
 
