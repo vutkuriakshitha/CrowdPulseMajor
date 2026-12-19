@@ -56,5 +56,5 @@ Use this before every panel rehearsal.
 - [x] Day 21 — Performance pass
 - [x] Day 22 — Panel docs
 - [x] Day 23 — Full rehearsal #1 (API verify + browser walkthrough)
-- [ ] Day 24 — Rehearsal #2 + viva Q&A + backup recording
-- [ ] Day 25 — Final freeze
+- [x] Day 24 — Rehearsal #2 + viva Q&A (`VIVA_QA.md`); backup screen recording still to record on the laptop
+- [x] Day 25 — Final freeze: Windows ReID crash fixed, all tests pass, README panel steps
