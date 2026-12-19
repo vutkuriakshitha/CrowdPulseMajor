@@ -8,7 +8,7 @@ Both engines are cached in-process via lru_cache.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -24,7 +24,6 @@ class Detection:
     bbox: list[float]  # x1,y1,x2,y2
     confidence: float
     class_name: str = "person"
-    embedding: np.ndarray | None = field(default=None, repr=False, compare=False)  # ReID appearance vector
 
 
 @dataclass
@@ -77,7 +76,7 @@ def _onnx_model_for(model, name: str, imgsz: int) -> str | None:
     if target.exists() and target.stat().st_size > 0 and target.stat().st_mtime >= src.stat().st_mtime:
         return str(target)
     logger.info("Exporting %s to ONNX once (%s) ...", src.name, target.name)
-    out = model.export(format="onnx", imgsz=imgsz, dynamic=True, simplify=False, half=False, verbose=False)
+    out = model.export(format="onnx", imgsz=imgsz, dynamic=True, simplify=False, verbose=False)
     out_path = Path(str(out))
     if out_path != target:
         shutil.move(str(out_path), str(target))

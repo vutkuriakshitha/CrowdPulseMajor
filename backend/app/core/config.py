@@ -56,6 +56,12 @@ class Settings(BaseSettings):
     yolo_conf: float = 0.22
     yolo_device: str = "auto"           # auto = Nvidia GPU, else Apple GPU, else CPU; or force "cpu", "mps", "cuda:0"
     yolo_engine: str = "auto"           # auto = ONNX on CPU (faster, same counts), else PyTorch; or force "torch"
+    # person ID numbers (whole-body appearance, never faces)
+    id_resolver_enabled: bool = True    # False = old numbering straight from the tracker
+    reid_enabled: bool = True           # use a ReID model (below), else a colour fingerprint
+    reid_model_path: str = ""           # optional path to your own ReID model saved as ONNX (e.g. OSNet)
+    reid_model_name: str = "yolo26n-reid.onnx"  # default trained ReID model in backend/models; downloaded once
+    reid_max_gap_sec: float = 6.0       # how long someone can be out of view and still get their old ID back
     yolo_iou: float = 0.45
     # Tiled detection for wide / dense crowd shots: auto | on | off
     yolo_tiling: str = "auto"
@@ -63,11 +69,6 @@ class Settings(BaseSettings):
     yolo_tile_overlap: float = 0.25
     # Drop fixed person-shaped objects (poles/signs) that are 'detected' in the same spot all clip long
     static_filter_enabled: bool = True
-    # Person IDs: appearance re-identification + how densely the clip is analysed for tracking
-    reid_enabled: bool = True
-    reid_model_name: str = "yolo26n-reid.onnx"  # in backend/models; downloaded once if missing
-    track_min_fps: float = 6.0          # look at people at least this often, even if fewer frames are reported
-    track_max_frames: int = 360         # ... but never analyse more frames than this per clip
     # Dense-crowd counting (density map) -- used when person detection cannot resolve individuals
     count_mode: str = "auto"            # auto | detect | density
     density_weights: str = "QNRF"       # QNRF (very dense) | SHA (dense) | SHB (sparse)
