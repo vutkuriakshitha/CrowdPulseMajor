@@ -116,7 +116,7 @@ class ProcessVideoUseCase:
                 exit_pressure=round(exit_pressure, 3),
                 weather_factor=0.0,
                 time_prior=0.5,
-                historical_hotspot=0.2 if code != "B" else 0.45,
+                historical_hotspot=0.2,  # same venue setting for every zone, so the order follows what the camera saw
                 emergency_flag=0.0,
                 forecast_surge=max(congestion, min(1.5, density / 4.0)),
             )

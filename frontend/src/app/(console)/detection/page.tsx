@@ -30,7 +30,7 @@ export default function DetectionPage() {
 
   const s = (det?.summary || {}) as Record<string, unknown>;
   const zs = useMemo(
-    () => (s.zone_summary || {}) as Record<string, { name: string; latest_count: number; max_count: number; avg_count: number; density: number; mean_speed?: number }>,
+    () => (s.zone_summary || {}) as Record<string, { name: string; latest_count: number; max_count: number; avg_count: number; density: number; mean_speed?: number; count_at_busiest?: number }>,
     [s.zone_summary],
   );
   const num = (k: string) => (typeof s[k] === "number" ? (s[k] as number) : null);
@@ -92,12 +92,12 @@ export default function DetectionPage() {
           {err && <p className="mt-3 text-xs text-signal-orange">{err}</p>}
         </Section>
 
-        <Section title="Zone-wise detection" hint="People per zone: at the end of the clip, at its peak and on average" className="xl:col-span-8" flush>
+        <Section title="Zone-wise detection" hint="People per zone: at the end of the clip, at the busiest moment of the whole view (used for density and risk), at the zone's own peak and on average" className="xl:col-span-8" flush>
           {Object.keys(zs).length ? (
             <div className="overflow-x-auto">
               <table className="data-table">
                 <thead>
-                  <tr><th>Zone</th><th className="text-right">Latest</th><th className="text-right">Peak</th><th className="text-right">Avg</th><th className="text-right" title="People at the busiest moment per m² of the camera view; the same value the risk score and the twin use">Density /m²</th><th>Risk</th></tr>
+                  <tr><th>Zone</th><th className="text-right">Latest</th><th className="text-right" title="People in this zone in the frame where the most people were visible in total; the count behind density and risk">Busiest moment</th><th className="text-right" title="Most people seen in this zone in any one frame">Zone peak</th><th className="text-right">Avg</th><th className="text-right" title="People at the busiest moment per m² of the camera view; the same value the risk score and the twin use">Density /m²</th><th>Risk</th></tr>
                 </thead>
                 <tbody>
                   {Object.entries(zs).map(([code, z]) => {
@@ -106,6 +106,7 @@ export default function DetectionPage() {
                       <tr key={code}>
                         <td><span className="font-medium text-ink">{code}</span> <span className="text-mist">{z.name}</span></td>
                         <td className="text-right font-mono">{z.latest_count}</td>
+                        <td className="text-right font-mono">{r?.metrics?.count ?? z.count_at_busiest ?? z.max_count}</td>
                         <td className="text-right font-mono">{z.max_count}</td>
                         <td className="text-right font-mono">{z.avg_count?.toFixed(0)}</td>
                         <td className="text-right font-mono">{(r?.metrics?.density ?? z.density)?.toFixed(2)}</td>

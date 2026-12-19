@@ -63,7 +63,7 @@ export default function OverviewPage() {
         <Kpi tint={1} icon="users" label="People in view" value={waiting ? "—" : peopleInView.toLocaleString()} sub="at the busiest moment of the last clip" />
         <Kpi tint={2} ring={{ percent: noData ? 0 : maxRisk, band: bandOfScore(maxRisk) }} label="Peak risk score" value={waiting || noData ? "—" : maxRisk.toFixed(1)} sub={noData ? "no data yet" : `zone ${peakZone}`} />
         <Kpi tint={3} icon="bell" label="Open alerts" value={openAlerts} sub="need a decision" />
-        <Kpi tint={4} icon="camera" label="Cameras registered" value={`${cams.filter((c) => c.is_active).length} / ${cams.length}`} sub="demo camera list; uploads are one camera view" />
+        <Kpi tint={4} icon="camera" label="Cameras registered" value={`${cams.filter((c) => c.is_active).length} / ${cams.length}`} sub="demo list, not live streams" />
       </div>
 
       <div className="grid gap-4 md:gap-5 xl:grid-cols-12">

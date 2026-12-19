@@ -230,6 +230,13 @@ export function WhatIfPanel({ exits, zoneCodes }: Props) {
               </div>
             )}
 
+            {(result.recommended_actions || []).length === 0 && (result.options || []).length > 0 && (
+              <p className="text-xs text-mist">
+                Operator actions (marshals, exits, messages) are written only for a zone that reaches 60 (High), the same level
+                that raises an alert. No zone reaches 60 here, so only the tested responses above are shown.
+              </p>
+            )}
+
             {(result.recommended_actions || []).length > 0 && (
               <div>
                 <h3 className="mb-2 text-sm font-semibold text-ink">Recommended actions</h3>

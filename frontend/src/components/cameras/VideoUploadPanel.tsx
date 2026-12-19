@@ -185,8 +185,9 @@ export function VideoUploadPanel({
         setWarning(result.warning || "No people detected in sampled frames.");
       }
       const zones = result.zone_summary || result.summary.zone_summary || {};
+      // same numbers as the result cards: people in each zone at its busiest moment (not the last frame)
       const zoneTxt = Object.entries(zones)
-        .map(([code, z]) => `${code}:${z.latest_count}`)
+        .map(([code, z]) => `${code}:${result.risk_by_zone?.[code]?.count ?? z.latest_count}`)
         .join(" ");
       const peak =
         result.peak_zone && result.peak_band
@@ -194,7 +195,7 @@ export function VideoUploadPanel({
           : "";
       setMessage(
         `Done (${result.backend}/${result.engine}` +
-          `${result.tracker ? "+" + result.tracker : ""}) · tracks=${result.summary.unique_tracks ?? "-"} · max=${result.summary.max_count} · zones[${zoneTxt}]${peak}`,
+          `${result.tracker ? "+" + result.tracker : ""}) · tracks=${result.summary.unique_tracks ?? "-"} · max=${result.summary.max_count} · busiest moment per zone[${zoneTxt}]${peak}`,
       );
       await refresh();
       await onTwinInvalidate?.(null);

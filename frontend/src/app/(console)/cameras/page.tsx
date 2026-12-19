@@ -23,8 +23,8 @@ export default function CamerasPage() {
             <li key={c.id} className="panel p-3">
               <div className={`cam-face ${c.is_active ? "" : "off"}`}>
                 <span className="chip">
-                  <span className={`h-2 w-2 rounded-full ${c.is_active ? "bg-signal-green" : "bg-signal-red"}`} />
-                  {c.is_active ? "Active" : "Inactive"}
+                  <span className={`h-2 w-2 rounded-full ${c.is_active ? "bg-mist" : "bg-signal-red"}`} />
+                  {c.is_active ? "Registered" : "Disabled"}
                 </span>
                 <Icon name="camera" size={44} />
                 <h2>{c.code}</h2>

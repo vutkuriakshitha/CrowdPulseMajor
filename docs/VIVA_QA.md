@@ -56,7 +56,14 @@ so very small or heavily hidden people can be missed.
 **How is DCRS calculated?**
 `DCRS = 100 · sigmoid(b + Σ wᵢ · φᵢ)` over eleven factors such as density against safe capacity, speed
 drop, opposing flow, exit pressure, forecast surge, weather and historical hotspot. 60 and above raises
-an alert; 80 and above is critical.
+an alert; 80 and above is critical. Event phase and historical hotspot are venue settings, not
+measurements, and are the same for every zone (0.5 and 0.2), so the order of the zones comes only from
+what the camera saw.
+
+**How does the forecast work?**
+Each zone's density changes by at most 3% a minute from its own in and out flow, and is nudged 3% a
+minute towards its neighbours (the zone graph). The 5 and 10 minute values feed the "forecast surge"
+factor. It is a simple model, not a trained transformer, and the panel should hear that.
 
 **What happens with a very dense crowd where people can't be separated?**
 In `auto` mode CrowdPulse switches to a density-map model (DM-Count) and shows a heatmap with zone
@@ -71,5 +78,5 @@ No. Everything runs on CPU. A 12-second 4K clip with about 40 people takes rough
 team laptop, so process the panel clip before the demo and open the finished result.
 
 **What did you test?**
-29 automated backend tests (`cd backend && pytest -q`), a full API rehearsal
+34 automated backend tests (`cd backend && pytest -q`), a full API rehearsal
 (`python scripts/day23_verify.py`), and a frontend type check and production build.

@@ -34,7 +34,7 @@ class ZoneGraphForecaster:
     2. Graph diffusion across adjacency (GNN-like aggregation)
     """
 
-    def __init__(self, adjacency: Dict[str, List[str]], alpha: float = 0.35):
+    def __init__(self, adjacency: Dict[str, List[str]], alpha: float = 0.03):
         self.adjacency = adjacency
         self.alpha = alpha
 

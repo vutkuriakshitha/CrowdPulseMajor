@@ -28,7 +28,7 @@ export function HotspotPanel() {
   }, []);
 
   return (
-    <Section title="Hotspots" hint="Zones ranked by current and historical risk" flush>
+    <Section title="Hotspots" hint="Zones ranked by the risk score from the last clip" flush>
       {error && <p className="notice notice-warn m-4">{error}</p>}
       {rows && rows.length > 0 ? (
         <ol className="divide-y divide-line">
