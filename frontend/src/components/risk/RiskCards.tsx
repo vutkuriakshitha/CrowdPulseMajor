@@ -9,12 +9,12 @@ const FEATURE_LABELS: Record<string, string> = {
   density_norm: "Crowd density vs safe capacity",
   speed_drop: "Walking speed drop vs baseline",
   opposing_flow: "Opposing / conflicting movement",
-  group_cohesion: "People close together",
+  group_cohesion: "Dense group formation",
   abnormal_motion: "Abnormal motion / turbulence",
   exit_pressure: "Exit queue pressure",
   weather_factor: "Adverse weather impact",
-  time_prior: "Event phase (venue setting)",
-  historical_hotspot: "Known hotspot (venue setting)",
+  time_prior: "Event-phase congestion prior",
+  historical_hotspot: "Historical hotspot pattern",
   emergency_flag: "Active emergency event",
   forecast_surge: "Predicted surge in next horizon",
 };
@@ -48,7 +48,7 @@ export function RiskCards({
           return (
             <details key={z.zone.id} className="group rounded-lg border border-line bg-soft/60" open={i === 0}>
               <summary className="flex cursor-pointer list-none items-center gap-3 p-3">
-                <BandBadge band={band}>{band === "unmonitored" ? "—" : dcrs.toFixed(1)}</BandBadge>
+                <BandBadge band={band}>{band === "unmonitored" ? "—" : dcrs.toFixed(0)}</BandBadge>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-ink">
                     {z.zone.code} · {z.zone.name}

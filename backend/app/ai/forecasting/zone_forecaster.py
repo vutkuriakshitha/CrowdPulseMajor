@@ -14,9 +14,6 @@ from typing import Dict, List
 import numpy as np
 
 
-_RATE_PER_MIN = 0.03  # at most 3 % more or fewer people per minute from the zone's own in/out flow
-
-
 @dataclass
 class ZoneNodeState:
     zone_id: str
@@ -34,7 +31,7 @@ class ZoneGraphForecaster:
     2. Graph diffusion across adjacency (GNN-like aggregation)
     """
 
-    def __init__(self, adjacency: Dict[str, List[str]], alpha: float = 0.03):
+    def __init__(self, adjacency: Dict[str, List[str]], alpha: float = 0.35):
         self.adjacency = adjacency
         self.alpha = alpha
 
@@ -55,16 +52,13 @@ class ZoneGraphForecaster:
         for minute in range(1, max(horizons_min) + 1):
             nxt: Dict[str, float] = {}
             for z, d in dens.items():
-                # only neighbours that have data; a zone with no camera data must not turn this into NaN
-                neighbors = [n for n in self.adjacency.get(z, []) if n in dens]
+                neighbors = self.adjacency.get(z, [])
                 if neighbors:
-                    neigh_mean = float(np.mean([dens[n] for n in neighbors]))
+                    neigh_mean = float(np.mean([dens[n] for n in neighbors if n in dens]))
                 else:
                     neigh_mean = d
-                # gated temporal update. inflow/outflow are relative rates (outflow comes from walking speed
-                # in m/s, so it is not a density): they change the zone's density by a few percent per minute
-                # instead of being subtracted from it, which used to push every walking crowd to 0.
-                local = d * (1.0 + _RATE_PER_MIN * float(np.clip(net_flow.get(z, 0.0), -1.0, 1.0)))
+                # gated temporal update
+                local = d + 0.08 * net_flow.get(z, 0.0)
                 diffused = (1 - self.alpha) * local + self.alpha * neigh_mean
                 # congestion feedback: high density slows outflow -> residual accumulation
                 pressure = max(0.0, diffused - 3.5) * 0.05

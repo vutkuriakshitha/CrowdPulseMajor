@@ -1,7 +1,7 @@
 "use client";
 
 import { AnalysisResult } from "@/components/cameras/AnalysisResult";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ApiError,
   DetectionResult,
@@ -15,7 +15,7 @@ import {
 } from "@/services/api";
 import { Empty, Section } from "@/components/console/ui";
 import { Icon } from "@/components/console/icons";
-import { announceDone, announceFailed, clearJobError, finishJob, patchJob, registerViewer, refreshNotifyPermission, useUploadJob } from "@/services/uploadJob";
+import { announceDone, announceFailed, finishJob, patchJob, registerViewer, refreshNotifyPermission, useUploadJob } from "@/services/uploadJob";
 
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 
@@ -56,23 +56,13 @@ export function VideoUploadPanel({
   const areaNum = Number(visibleArea);
   const visibleAreaM2 = Number.isFinite(areaNum) && areaNum > 0 ? areaNum : undefined;
 
-  // The error the background refresh put on screen, so it can be taken away once the API answers again
-  // (for example after the laptop wakes from sleep).
-  const refreshError = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     try {
       const [rows, det] = await Promise.all([fetchVideos(), fetchDetectorStatus()]);
       setVideos(rows);
       setEngine(`${det.backend}/${det.engine}`);
-      if (refreshError.current) {
-        clearJobError(refreshError.current);
-        refreshError.current = null;
-      }
     } catch (e) {
-      if (e instanceof ApiError) {
-        refreshError.current = e.message;
-        setError(e.message);
-      }
+      if (e instanceof ApiError) setError(e.message);
     }
   }, []);
 
@@ -82,11 +72,7 @@ export function VideoUploadPanel({
   useEffect(() => {
     refresh();
     const id = setInterval(refresh, 8000);
-    window.addEventListener("focus", refresh);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener("focus", refresh);
-    };
+    return () => clearInterval(id);
   }, [refresh]);
 
   useEffect(() => {
@@ -185,9 +171,8 @@ export function VideoUploadPanel({
         setWarning(result.warning || "No people detected in sampled frames.");
       }
       const zones = result.zone_summary || result.summary.zone_summary || {};
-      // same numbers as the result cards: people in each zone at its busiest moment (not the last frame)
       const zoneTxt = Object.entries(zones)
-        .map(([code, z]) => `${code}:${result.risk_by_zone?.[code]?.count ?? z.latest_count}`)
+        .map(([code, z]) => `${code}:${z.latest_count}`)
         .join(" ");
       const peak =
         result.peak_zone && result.peak_band
@@ -195,7 +180,7 @@ export function VideoUploadPanel({
           : "";
       setMessage(
         `Done (${result.backend}/${result.engine}` +
-          `${result.tracker ? "+" + result.tracker : ""}) · tracks=${result.summary.unique_tracks ?? "-"} · max=${result.summary.max_count} · busiest moment per zone[${zoneTxt}]${peak}`,
+          `${result.tracker ? "+" + result.tracker : ""}) · tracks=${result.summary.unique_tracks ?? "-"} · max=${result.summary.max_count} · zones[${zoneTxt}]${peak}`,
       );
       await refresh();
       await onTwinInvalidate?.(null);

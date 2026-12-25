@@ -4,6 +4,7 @@ import clsx from "clsx";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { CommandSearch } from "@/components/console/CommandSearch";
 import { Icon } from "@/components/console/icons";
 import { useConsole } from "@/components/console/ConsoleProvider";
 import { NAV_GROUPS, findNav } from "@/components/console/nav";
@@ -227,7 +228,7 @@ function RiskRing() {
   const none = !snap || snap.zones.every((z) => z.risk.band === "unmonitored");
   const c = 2 * Math.PI * 26;
   return (
-    <Link href="/risk" className="risk-ring" title={none ? "No live scores" : `Highest risk: zone ${peakZone}, score ${maxRisk.toFixed(1)}`}>
+    <Link href="/risk" className="risk-ring" title={none ? "No live scores" : `Highest risk: zone ${peakZone}`}>
       <svg viewBox="0 0 64 64" className={clsx("-rotate-90", none ? "text-mist" : BAND_TEXT[bandOfScore(maxRisk)])} aria-hidden>
         <circle cx="32" cy="32" r="26" fill="none" stroke="rgb(var(--c-line))" strokeWidth="7" />
         {!none && <circle cx="32" cy="32" r="26" fill="none" stroke="currentColor" strokeWidth="7" strokeLinecap="round" strokeDasharray={`${(Math.min(100, maxRisk) / 100) * c} ${c}`} />}
@@ -279,7 +280,7 @@ function Notifications() {
                     </span>
                     <span className="min-w-0 text-sm text-ink">
                       <span className="block truncate">{a.actions?.[0]?.title || "Review zone"}</span>
-                      <span className="text-xs text-mist">Score {a.dcrs?.toFixed(1)}</span>
+                      <span className="text-xs text-mist">Score {a.dcrs?.toFixed(0)}</span>
                     </span>
                   </Link>
                 </li>
@@ -298,6 +299,20 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const ago = useAgo(lastSync);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [mac, setMac] = useState(false);
+  useEffect(() => {
+    setMac(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent));
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => setSearchOpen(false), [pathname]);
   useEffect(() => {
     try {
       setCollapsed(localStorage.getItem("cp-nav-collapsed") === "1");
@@ -328,6 +343,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     <div className="cp-console md:flex">
       <AnalysisToast />
       <NotifyAsk />
+      <CommandSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
       {/* ── desktop sidebar ── */}
       <aside
         className={clsx(
@@ -385,10 +401,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               <h1 className="page-title truncate">
                 {pathname === "/" ? `${greeting()}, ${user.full_name.split(" ")[0]}` : found?.item.title || "CrowdPulse"}
               </h1>
-              <p
-                className="hidden truncate text-sm text-mist lg:block"
-                title={pathname === "/" ? [venue?.name, venue?.location].filter(Boolean).join(", ") : found?.item.description}
-              >
+              <p className="hidden truncate text-sm text-mist lg:block">
                 {pathname === "/" ? [venue?.name, venue?.location].filter(Boolean).join(", ") : found?.item.description}
               </p>
             </div>
@@ -405,6 +418,17 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                 <span className={clsx("h-2 w-2 rounded-full", live ? "bg-signal-green" : "bg-signal-orange")} />
                 {live ? "Live" : ago === null ? "Connecting" : "Stale"}
               </span>
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search pages and zones"
+                aria-keyshortcuts="Control+K Meta+K"
+                className="btn-ghost flex h-9 items-center gap-2 !px-2.5 sm:!px-3"
+              >
+                <Icon name="search" size={15} />
+                <span className="hidden text-sm sm:inline">Search</span>
+                <kbd className="hidden rounded-md bg-soft px-1.5 py-0.5 text-[11px] font-medium text-ink lg:inline">{mac ? "⌘ K" : "Ctrl K"}</kbd>
+              </button>
               <Notifications />
               <div className="hidden sm:block">
                 <UserMenu user={user} variant="avatar" />

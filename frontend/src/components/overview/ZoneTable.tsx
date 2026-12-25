@@ -17,7 +17,7 @@ export function ZoneTable({ zones, selected, onSelect }: { zones: TwinZoneCard[]
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-3">
                   <span className="truncate font-bold text-ink">{z.zone.name}</span>
-                  <span className="shrink-0 text-lg font-extrabold text-ink">{none ? "—" : z.risk.dcrs.toFixed(1)}</span>
+                  <span className="shrink-0 text-lg font-extrabold text-ink">{none ? "—" : z.risk.dcrs.toFixed(0)}</span>
                 </span>
                 <span className="my-1.5 block h-1.5 overflow-hidden rounded-full bg-line">
                   <span className={clsx("block h-full rounded-full", BAND_BG[band])} style={{ width: none ? 0 : `${Math.min(100, z.risk.dcrs)}%` }} />

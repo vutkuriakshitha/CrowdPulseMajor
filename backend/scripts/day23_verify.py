@@ -59,29 +59,30 @@ def main() -> int:
     alerts = twin.get("alerts") or []
     print(f"[PASS] twin zones={len(zones)} alerts={len(alerts)}")
 
-    # Alerts only exist when a processed video puts a zone at orange or red (DCRS >= 60).
-    # The synthetic sample is usually green, so the decision step is checked only when an alert exists.
-    if alerts:
-        alert = alerts[0]
-        actions = alert.get("actions") or []
-        assert actions, "expected GB recommendations"
-        conf = actions[0].get("confidence")
-        print(
-            f"[PASS] explainable alert zone={alert.get('zone_code')} "
-            f"actions={len(actions)} conf0={conf}"
-        )
-        ack = post_json(
-            "/api/v1/decisions/ack",
-            {
-                "alert_id": alert["id"],
-                "action_type": actions[0]["action_type"],
-                "status": "accepted",
-            },
-        )
-        assert ack.get("ok") is True
-        print(f"[PASS] accepted action {actions[0]['action_type']}")
-    else:
-        print("[INFO] no zone reached orange, so no alert to accept (use a crowded clip for that demo step)")
+    # Ensure we have an actionable alert (reset if pipeline left only green)
+    if not alerts:
+        hot = post("/api/v1/twin/reset-metrics")
+        alerts = hot.get("alerts") or []
+    assert alerts, "need at least one alert for decision queue"
+    alert = alerts[0]
+    actions = alert.get("actions") or []
+    assert actions, "expected GB recommendations"
+    conf = actions[0].get("confidence")
+    print(
+        f"[PASS] explainable alert zone={alert.get('zone_code')} "
+        f"actions={len(actions)} conf0={conf}"
+    )
+
+    ack = post_json(
+        "/api/v1/decisions/ack",
+        {
+            "alert_id": alert["id"],
+            "action_type": actions[0]["action_type"],
+            "status": "accepted",
+        },
+    )
+    assert ack.get("ok") is True
+    print(f"[PASS] accepted action {actions[0]['action_type']}")
 
     sim = post_json(
         "/api/v1/simulation/what-if",

@@ -28,7 +28,7 @@ export function HotspotPanel() {
   }, []);
 
   return (
-    <Section title="Hotspots" hint="Zones ranked by the risk score from the last clip" flush>
+    <Section title="Hotspots" hint="Zones ranked by current and historical risk" flush>
       {error && <p className="notice notice-warn m-4">{error}</p>}
       {rows && rows.length > 0 ? (
         <ol className="divide-y divide-line">
@@ -42,7 +42,7 @@ export function HotspotPanel() {
                 <span className="block text-xs text-mist">{r.recommendation}</span>
               </span>
               <span className="text-xs text-mist">{Number(r.current_density ?? 0).toFixed(2)}/m²</span>
-              <BandBadge band={r.band}>Score {Number(r.current_dcrs ?? 0).toFixed(1)}</BandBadge>
+              <BandBadge band={r.band}>Score {Number(r.current_dcrs ?? 0).toFixed(0)}</BandBadge>
             </li>
           ))}
         </ol>

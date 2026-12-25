@@ -54,7 +54,7 @@ class DCRSEngine:
             "density_norm": _clip(density_norm),
             "speed_drop": speed_drop * crowding,
             "opposing_flow": _clip(m.opposing_flow, 0.0, 1.0) * crowding,
-            "group_cohesion": _clip(m.group_cohesion, 0.0, 1.0) * crowding,
+            "group_cohesion": _clip(m.group_cohesion, 0.0, 1.0),
             "abnormal_motion": _clip(m.abnormal_motion, 0.0, 1.0) * crowding,
             "exit_pressure": _clip(m.exit_pressure) * crowding,
             "weather_factor": _clip(m.weather_factor, 0.0, 1.0),

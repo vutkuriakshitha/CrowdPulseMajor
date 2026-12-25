@@ -79,7 +79,7 @@ export function DecisionQueue({ alerts, onAcked, limit = 99 }: Props) {
               <summary className="flex cursor-pointer list-none items-center gap-3 p-3">
                 <BandBadge band={band}>Zone {a.zone_code}</BandBadge>
                 <span className="min-w-0 flex-1 text-sm font-semibold text-ink">
-                  Score {a.dcrs?.toFixed(1)}
+                  Score {a.dcrs?.toFixed(0)}
                   <span className="block truncate text-xs font-normal text-mist">{actions.length} suggested actions</span>
                 </span>
                 <Icon name="chevron" className="text-mist transition-transform group-open:rotate-180" />

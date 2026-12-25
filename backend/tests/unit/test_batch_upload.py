@@ -130,7 +130,6 @@ async def test_batch_upload_duplicate_zone_rejected():
 @pytest.mark.asyncio
 async def test_batch_upload_unknown_zone_rejected():
     """Rejects manifest mapping to invalid zone not in venue topology."""
-    await init_db()  # the zone check reads the zones table, so it must exist on a fresh checkout
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
         files = [

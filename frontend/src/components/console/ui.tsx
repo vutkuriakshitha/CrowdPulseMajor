@@ -158,7 +158,7 @@ export function Kpi({
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0">
           <div className={clsx("kpi-value truncate", valueTone)}>{value}</div>
-          {sub && <div className="mt-2 text-xs leading-snug text-mist">{sub}</div>}
+          {sub && <div className="mt-2 truncate text-xs text-mist">{sub}</div>}
         </div>
         {ring && <Ring percent={ring.percent} className={clsx("hidden sm:block", BAND_TEXT[ring.band])} />}
       </div>

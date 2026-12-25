@@ -62,7 +62,7 @@ export function TrendChart() {
             <LineChart data={points} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
               <CartesianGrid stroke="rgb(var(--c-line))" vertical={false} />
               <XAxis dataKey="t" stroke="rgb(var(--c-mist))" fontSize={13} tickLine={false} minTickGap={24} />
-              <YAxis yAxisId="d" stroke="rgb(var(--c-mist))" fontSize={13} tickLine={false} axisLine={false} width={48} tickFormatter={(v: number) => v.toFixed(2)} />
+              <YAxis yAxisId="d" stroke="rgb(var(--c-mist))" fontSize={13} tickLine={false} axisLine={false} width={36} />
               <YAxis yAxisId="r" orientation="right" domain={[0, 100]} stroke="rgb(var(--c-mist))" fontSize={13} tickLine={false} axisLine={false} width={42} />
               <Tooltip
                 contentStyle={{

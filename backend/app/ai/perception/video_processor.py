@@ -40,6 +40,7 @@ class TimelinePoint:
     active_tracks: int = 0
     mean_speed: float = 0.0
     opposing_flow: float = 0.0
+    low_light: bool = False
 
 
 @dataclass
@@ -61,6 +62,14 @@ class VideoDetectionResult:
     zone_analytics: dict[str, dict]
     annotated_path: str | None = None
     preview_path: str | None = None
+    dark_frames: int = 0
+
+
+def _too_dark(frame: np.ndarray) -> bool:
+    """True when a frame is so dark that people cannot be seen (stage lights off, night with no light).
+    Only used to leave such frames out of averages; it never changes a count."""
+    g = cv2.cvtColor(cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    return float(g.mean()) < 6.0 and float(np.percentile(g, 95)) < 30.0
 
 
 def _draw_detections(
@@ -291,11 +300,10 @@ def _flow_stats(gray_a: np.ndarray, gray_b: np.ndarray, den_small: np.ndarray, l
         if wm.sum() <= 1e-9:
             return sp, 0.0, tot
         a = ang[mask][moving]
-        r1 = float(np.hypot((np.cos(a) * wm).sum(), (np.sin(a) * wm).sum()) / wm.sum())
-        r2 = float(np.hypot((np.cos(2 * a) * wm).sum(), (np.sin(2 * a) * wm).sum()) / wm.sum())
-        # two streams against each other cancel in r1 but share an axis in r2; random jitter gives neither.
-        # Only call it 'opposing flow' when the crowd is actually moving (speed above ~0.3 m/s)
-        return sp, float(np.clip(r2 - r1, 0.0, 1.0)) * float(np.clip(sp / 0.3, 0.0, 1.0)), tot
+        R = float(np.hypot((np.cos(a) * wm).sum(), (np.sin(a) * wm).sum()) / wm.sum())
+        # random jitter in a motionless crowd has random directions; only call it 'opposing flow'
+        # when the crowd is actually moving (speed above ~0.3 m/s)
+        return sp, float(np.clip(1.0 - R, 0.0, 1.0)) * float(np.clip(sp / 0.3, 0.0, 1.0)), tot
 
     overall = agg(np.ones_like(w, dtype=bool))
     per_zone = [agg(label_small == i) for i in range(n_zones)]
@@ -324,27 +332,6 @@ def _draw_density(frame: np.ndarray, den: np.ndarray, total: float, zone_counts:
     return out
 
 
-QUICK_SIDE = 960  # size of the quick crowd count; about 20x less work than the full one
-
-
-def _detector_sees_everyone(frames: list[np.ndarray], counter) -> bool:
-    """Quick check that individual people can be told apart, so the slow full crowd count is not needed.
-
-    True when, in every probe frame, the person detector finds most of the people that a small-size crowd count
-    finds. When they disagree (dense, distant or top-down crowds) the full count decides, as before."""
-    seen = []
-    for f in frames:
-        people = len(get_person_detector().detect(f))
-        if people < 3:
-            return False
-        quick, _ = counter._estimate_at(f, QUICK_SIDE)
-        seen.append((people, int(round(quick))))
-        if quick >= settings.density_switch_count or people < 0.6 * quick:
-            return False
-    logger.info("pipeline.mode quick check (detected, crowd estimate)=%s -> detect", seen)
-    return bool(seen)
-
-
 def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int, height: int, clip=None):
     """Return (use_density, counter). 'auto' probes a few frames and switches when the crowd is dense."""
     mode = (mode or "auto").lower()
@@ -358,6 +345,7 @@ def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int,
     if mode == "density":
         return True, counter
     # auto: probe at 25%, 50%, 75% of the clip
+    estimates: list[float] = []
     frames: list[np.ndarray] = []
     for frac in (0.25, 0.5, 0.75):
         if total > 0:
@@ -365,16 +353,13 @@ def _choose_count_mode(cap: cv2.VideoCapture, total: int, mode: str, width: int,
         ok, f = cap.read()
         if not ok or f is None:
             continue
-        frames.append(_maybe_downscale(f))
+        small = _maybe_downscale(f)
+        n, _ = counter.estimate(small, clip)
+        estimates.append(n)
+        frames.append(small)
         if total <= 0:
             break
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-    try:
-        if _detector_sees_everyone(frames, counter):
-            return False, None
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("pipeline.mode quick check failed (%s); using the full one", exc)
-    estimates = [counter.estimate(f, clip)[0] for f in frames]
     if not estimates:
         return False, None
     est = float(np.median(estimates))
@@ -687,6 +672,7 @@ def process_video_file(
     idx = 0
     processed = 0
     counts: list[int] = []
+    dark_flags: list[bool] = []  # density mode only: frame too dark to count
     zone_series: dict[str, list[int]] = {z.code: [] for z in zone_defs}
     seen_tracks: set[int] = set()
     prev_centroids: dict[int, tuple[float, float, float]] = {}  # tid -> x,y,t
@@ -767,7 +753,6 @@ def process_video_file(
                     y=ground[1],
                     time_sec=t_sec,
                     confidence=t.confidence,
-                    height_px=float(t.bbox[3] - t.bbox[1]),
                 )
             )
             prev = prev_centroids.get(t.track_id)
@@ -789,12 +774,10 @@ def process_video_file(
         avg_conf = float(np.mean(confs)) if confs else 0.0
         mean_speed = float(np.mean(frame_speeds)) if frame_speeds else 0.0
         opposing = 0.0
-        if len(frame_headings) >= 4:
-            # two streams against each other: they cancel in R1 but share an axis in R2 (see analytics.py)
+        if len(frame_headings) >= 2:
             arr = np.asarray(frame_headings)
-            r1 = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
-            r2 = float(np.hypot(np.mean(np.cos(2 * arr)), np.mean(np.sin(2 * arr))))
-            opposing = float(np.clip(r2 - r1, 0.0, 1.0))
+            R = float(np.hypot(np.mean(np.cos(arr)), np.mean(np.sin(arr))))
+            opposing = float(np.clip(1.0 - R, 0.0, 1.0))
 
         timeline.append(
             TimelinePoint(
@@ -869,6 +852,7 @@ def process_video_file(
                 zone_counts_f = {z.code: float(full_den[lab == i].sum()) for i, z in enumerate(zone_defs)}
             t_sec = idx / fps if fps > 0 else float(idx)
             count = int(round(d_total))
+            dark_flags.append(_too_dark(full_frame))
             zc_int = {c: int(round(v)) for c, v in zone_counts_f.items()}
             for code in zone_series:
                 zone_series[code].append(int(zc_int.get(code, 0)))
@@ -876,7 +860,7 @@ def process_video_file(
                 TimelinePoint(
                     frame_index=idx, time_sec=round(t_sec, 3), count=count, avg_confidence=0.0,
                     zone_counts=zc_int or {z.code: 0 for z in zone_defs}, active_tracks=0,
-                    mean_speed=0.0, opposing_flow=0.0,
+                    mean_speed=0.0, opposing_flow=0.0, low_light=dark_flags[-1],
                 )
             )
             counts.append(count)
@@ -1031,11 +1015,19 @@ def process_video_file(
             n_final_ids,
         )
 
+    # frames too dark to count are left out of the averages (per-frame counts and the peak stay as they are);
+    # if every frame is dark there is nothing better to average, so all are kept
+    n_dark = int(sum(dark_flags)) if use_density else 0
+    keep = [not d for d in dark_flags] if (use_density and 0 < n_dark < len(dark_flags)) else None
+
+    def _kept(series: list) -> list:
+        return [v for v, k in zip(series, keep) if k] if keep is not None and len(series) == len(keep) else list(series)
+
     if use_density:
         # density mode: the last sampled frame can be a camera pan to the stage, so report the clip
         # average (this is also what the risk score uses) to keep cards and scores consistent
         latest_counts = {
-            z.code: (int(round(float(np.mean(zone_series[z.code])))) if zone_series[z.code] else 0)
+            z.code: (int(round(float(np.mean(_kept(zone_series[z.code]))))) if zone_series[z.code] else 0)
             for z in zone_defs
         }
     else:
@@ -1093,7 +1085,7 @@ def process_video_file(
             "latest_count": latest,
             "count_at_busiest": series[busiest] if busiest < len(series) else 0,
             "max_count": max(series) if series else 0,
-            "avg_count": round(float(np.mean(series)), 3) if series else 0.0,
+            "avg_count": round(float(np.mean(_kept(series))), 3) if series else 0.0,
             "density": analytics.get("density", round(latest / max(z.area_m2, 1e-6), 4)),
             "mean_speed": analytics.get("mean_speed", 0.0),
             "opposing_flow": analytics.get("opposing_flow", 0.0),
@@ -1113,7 +1105,7 @@ def process_video_file(
         frame_stride=stride,
         duration_sec=round(float(duration), 3),
         max_count=max(counts) if counts else 0,
-        avg_count=round(float(np.mean(counts)), 3) if counts else 0.0,
+        avg_count=round(float(np.mean(_kept(counts))), 3) if counts else 0.0,
         timeline=timeline,
         sample_boxes=sample_boxes,
         zone_summary=zone_summary,
@@ -1121,6 +1113,7 @@ def process_video_file(
         zone_analytics=zone_analytics,
         annotated_path=annotated_path,
         preview_path=preview_path,
+        dark_frames=n_dark,
     )
 
 
@@ -1137,6 +1130,7 @@ def result_to_dict(result: VideoDetectionResult) -> dict:
         "max_count": result.max_count,
         "avg_count": result.avg_count,
         "unique_tracks": result.unique_tracks,
+        "dark_frames": result.dark_frames,
         "zone_summary": result.zone_summary,
         "zone_analytics": result.zone_analytics,
         "timeline": [asdict(p) for p in result.timeline],

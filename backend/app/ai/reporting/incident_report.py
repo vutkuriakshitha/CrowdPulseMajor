@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 import httpx
@@ -29,18 +29,6 @@ class IncidentContext:
 class IncidentReportOutput:
     markdown: str
     source: Literal["ollama", "template"] = "template"
-
-
-_METRIC_LABELS = {
-    "peak_dcrs": "Highest risk score (DCRS, 0-100)",
-    "peak_zone": "Zone with the highest risk",
-    "peak_band": "Risk band",
-    "max_density": "Highest density in a camera view (people/m²)",
-    "max_opposing_flow": "Strongest opposing flow (0-1)",
-    "min_mean_speed": "Slowest zone average walking speed (m/s)",
-    "open_alerts": "Open alerts",
-    "zones_evaluated": "Zones scored",
-}
 
 
 class GenAIIncidentReporter:
@@ -95,7 +83,7 @@ Keep it concise and operational (control-room tone).
         return (await self.generate(ctx)).markdown
 
     def _fallback(self, ctx: IncidentContext) -> str:
-        ts = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")  # local time of the control room
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         timeline_lines = []
         for item in ctx.timeline:
             t = item.get("t") or item.get("time") or "—"
@@ -108,10 +96,7 @@ Keep it concise and operational (control-room tone).
         hotspots = [f"- Zone {z}" for z in ctx.hotspot_zones] or ["- None"]
 
         metrics = ctx.metrics_summary or {}
-        metrics_lines = [
-            f"- **{_METRIC_LABELS.get(k, k.replace('_', ' ').capitalize())}**: {'n/a' if v is None else v}"
-            for k, v in metrics.items()
-        ] or ["- n/a"]
+        metrics_lines = [f"- **{k}**: {v}" for k, v in metrics.items()] or ["- n/a"]
 
         peak_line = f"{ctx.peak_dcrs:.1f}"
         if ctx.peak_zone:
